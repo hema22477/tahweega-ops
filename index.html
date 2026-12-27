@@ -1,0 +1,3059 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تحويجة | لوحة إدارة العمليات (Operations)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            espresso: {
+              950: '#0D0806',
+              900: '#140C08',
+              850: '#160E09',
+              800: '#1C110B',
+              700: '#2A1B12',
+              600: '#3B271B',
+            },
+            cream: {
+              100: '#F2ECE1',
+              200: '#E2D8C7',
+              300: '#C5B69F',
+              400: '#9C8B74',
+            },
+            gold: {
+              400: '#E0C07F',
+              500: '#D4AF6A',
+              600: '#B5904B',
+              700: '#8F6E34',
+            }
+          },
+          fontFamily: {
+            sans: ['Segoe UI', 'Tahoma', 'Arial', 'sans-serif'],
+            serif: ['Georgia', 'Times New Roman', 'serif'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #0D0806;
+      color: #F2ECE1;
+      font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+    }
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #140C08; }
+    ::-webkit-scrollbar-thumb { background: #3B271B; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #8F6E34; }
+    .gold-border { border: 1px solid rgba(212, 175, 106, 0.22); }
+    .gold-border-strong { border: 1px solid rgba(212, 175, 106, 0.48); }
+    .surface-card {
+      background: linear-gradient(180deg, #1C110B 0%, #160E09 100%);
+      border: 1px solid rgba(212, 175, 106, 0.18);
+    }
+    .input-espresso {
+      background-color: #140C08;
+      border: 1px solid rgba(212, 175, 106, 0.25);
+      color: #F2ECE1;
+    }
+    .input-espresso:focus {
+      outline: none;
+      border-color: #D4AF6A;
+      box-shadow: 0 0 0 2px rgba(212, 175, 106, 0.18);
+    }
+    .tab-active {
+      background-color: #D4AF6A;
+      color: #0D0806;
+      font-weight: 700;
+    }
+    .tab-inactive {
+      color: #C5B69F;
+      background-color: transparent;
+    }
+    .tab-inactive:hover {
+      background-color: #2A1B12;
+      color: #F2ECE1;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-gold-500 selection:text-espresso-950">
+
+  <!-- ================= MODAL: EXCEL IMPORT PREVIEW ================= -->
+  <div id="modal-excel-preview" class="fixed inset-0 z-[70] hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
+    <div class="surface-card rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border border-gold-500/35">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-gold-500/20 bg-espresso-900">
+        <div>
+          <h3 class="text-base font-bold text-cream-100 flex items-center gap-2">
+            <i data-lucide="file-spreadsheet" class="w-5 h-5 text-gold-500"></i>
+            <span>معاينة استيراد المبيعات من الإكسيل</span>
+          </h3>
+          <p id="excel-preview-subtitle" class="text-xs text-cream-400 mt-0.5"></p>
+        </div>
+        <button data-close-modal="modal-excel-preview" class="p-1.5 rounded-lg hover:bg-espresso-700 text-cream-300 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-4 overflow-y-auto flex-1">
+        <div class="overflow-x-auto rounded-xl border border-gold-500/15">
+          <table class="w-full text-right text-xs">
+            <thead class="bg-espresso-900 text-cream-300 border-b border-gold-500/15">
+              <tr>
+                <th class="px-3 py-2">رقم</th>
+                <th class="px-3 py-2">العميل</th>
+                <th class="px-3 py-2">الهاتف</th>
+                <th class="px-3 py-2">المحافظة / المركز</th>
+                <th class="px-3 py-2">المنتج × الكمية</th>
+                <th class="px-3 py-2">الشحن</th>
+                <th class="px-3 py-2">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody id="excel-preview-tbody" class="divide-y divide-gold-500/10"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="flex items-center justify-between gap-2 px-5 py-3.5 border-t border-gold-500/20 bg-espresso-900/70">
+        <span class="text-xs text-cream-400">سيتم ربط المحافظة والمنتج تلقائياً عند تطابق الأسماء.</span>
+        <div class="flex items-center gap-2">
+          <button type="button" data-close-modal="modal-excel-preview" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 hover:bg-espresso-700 text-cream-200 transition">إلغاء</button>
+          <button type="button" id="btn-confirm-excel-import" class="px-5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">
+            تأكيد استيراد الكل
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+
+
+  <!-- ================= SUPABASE LOGIN OVERLAY ================= -->
+  <div id="auth-overlay" class="fixed inset-0 z-[200] hidden items-center justify-center bg-espresso-950 p-4">
+    <div class="surface-card rounded-3xl w-full max-w-md p-7 shadow-2xl border border-gold-500/35">
+      <div class="text-center mb-6">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-espresso-900 gold-border-strong flex items-center justify-center mb-3">
+          <i data-lucide="coffee" class="w-7 h-7 text-gold-500"></i>
+        </div>
+        <h2 class="text-xl font-bold text-cream-100">تَحْوِيجَة <span class="text-gold-500 font-serif text-base font-normal">OPS</span></h2>
+        <p class="text-xs text-cream-400 mt-1">تسجيل دخول فريق إدارة العمليات</p>
+      </div>
+      <form id="form-login" class="space-y-4">
+        <div>
+          <label class="block text-xs text-cream-300 mb-1.5">البريد الإلكتروني</label>
+          <input id="login-email" type="email" required placeholder="name@tahweega.com" class="input-espresso w-full rounded-xl px-3.5 py-2.5 text-sm" dir="ltr" />
+        </div>
+        <div>
+          <label class="block text-xs text-cream-300 mb-1.5">كلمة المرور</label>
+          <input id="login-password" type="password" required placeholder="••••••••" class="input-espresso w-full rounded-xl px-3.5 py-2.5 text-sm" dir="ltr" />
+        </div>
+        <div id="login-error" class="hidden text-xs text-red-300 bg-red-950/60 border border-red-500/30 rounded-xl px-3 py-2"></div>
+        <button type="submit" id="btn-login-submit" class="w-full py-2.5 rounded-xl text-sm font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">
+          تسجيل الدخول
+        </button>
+      </form>
+      <p class="text-[11px] text-cream-400 text-center mt-5">الحسابات تُدار من قِبل الإدارة فقط عبر Supabase Auth.</p>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-5 left-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-40 bg-espresso-950/95 backdrop-blur border-b border-gold-500/20">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between gap-3 py-3">
+        <!-- Brand -->
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-espresso-800 gold-border-strong flex items-center justify-center shrink-0">
+            <i data-lucide="coffee" class="w-5 h-5 text-gold-500"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-lg font-bold tracking-wide text-cream-100">تَحْوِيجَة <span class="text-gold-500 font-serif text-sm font-normal">TAHWEEGA</span></h1>
+              <span class="text-[11px] px-2 py-0.5 rounded-full bg-gold-500/15 text-gold-400 border border-gold-500/30">إدارة العمليات</span>
+            </div>
+            <p class="text-xs text-cream-400">نظام متابعة الطلبات والربط مع Shopify وواتساب</p>
+          </div>
+        </div>
+
+        <!-- Global Actions -->
+        <div class="flex items-center gap-2 flex-wrap">
+          <button id="btn-shopify-info" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-espresso-800 hover:bg-espresso-700 text-cream-200 gold-border transition">
+            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+            <span>وضع التجربة (Shopify جاهز للربط)</span>
+          </button>
+          <button id="btn-simulate-order" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-espresso-800 hover:bg-espresso-700 text-gold-400 gold-border transition" title="محاكاة وصول طلب جديد من Shopify">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span>محاكاة طلب Shopify</span>
+          </button>
+          <button id="btn-logout" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-950/50 hover:bg-red-900/60 text-red-300 border border-red-500/30 transition" title="تسجيل الخروج">
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            <span id="user-email-badge">خروج</span>
+          </button>
+          <button id="btn-new-manual-order" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition shadow-sm">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>أوردر يدوي (رسائل الصفحة)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center gap-1 overflow-x-auto pb-2.5 no-scrollbar" id="main-tabs">
+        <button data-tab="orders" class="nav-tab tab-active inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm whitespace-nowrap transition">
+          <i data-lucide="package-check" class="w-4 h-4"></i>
+          <span>الطلبات</span>
+          <span id="badge-orders-count" class="text-[11px] px-1.5 py-0.2 rounded-full bg-espresso-950/25">0</span>
+        </button>
+        <button data-tab="products" class="nav-tab tab-inactive inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm whitespace-nowrap transition">
+          <i data-lucide="coffee" class="w-4 h-4"></i>
+          <span>المنتجات</span>
+        </button>
+        <button data-tab="locations" class="nav-tab tab-inactive inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm whitespace-nowrap transition">
+          <i data-lucide="map-pin" class="w-4 h-4"></i>
+          <span>المحافظات والشحن</span>
+        </button>
+        <button data-tab="templates" class="nav-tab tab-inactive inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm whitespace-nowrap transition">
+          <i data-lucide="message-circle" class="w-4 h-4"></i>
+          <span>قوالب واتساب</span>
+        </button>
+        <button data-tab="sync" class="nav-tab tab-inactive inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm whitespace-nowrap transition">
+          <i data-lucide="webhook" class="w-4 h-4"></i>
+          <span>ربط Shopify والسجل</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- Notice Banner -->
+    <div class="mb-5 rounded-xl bg-espresso-850 border border-gold-500/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-cream-300">
+      <div class="flex items-center gap-2">
+        <i data-lucide="info" class="w-4 h-4 text-gold-500 shrink-0"></i>
+        <span>هذه نسخة تشغيلية أولية تعمل ببيانات تجريبية داخل المتصفح. لا يمكن الاتصال المباشر بـ Shopify الخاص بك من المعاينة، ولكن تم تجهيز منطق الربط (Webhooks &amp; Admin API) وإدارة البيانات والتصدير/الاستيراد.</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-export-json" class="px-2.5 py-1 rounded bg-espresso-700 hover:bg-espresso-600 text-cream-100 transition">تصدير JSON</button>
+        <label class="px-2.5 py-1 rounded bg-espresso-700 hover:bg-espresso-600 text-cream-100 transition cursor-pointer">
+          <span>استيراد JSON</span>
+          <input id="input-import-json" type="file" accept="application/json" class="hidden" />
+        </label>
+      </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6" id="kpi-section">
+      <div class="surface-card rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs text-cream-400">إجمالي الطلبات</span>
+          <i data-lucide="shopping-bag" class="w-4 h-4 text-gold-500"></i>
+        </div>
+        <div class="text-2xl font-bold text-cream-100" id="kpi-total-orders">0</div>
+        <div class="text-[11px] text-cream-400 mt-1" id="kpi-source-split">0 Shopify · 0 يدوي</div>
+      </div>
+      <div class="surface-card rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs text-cream-400">بانتظار التأكيد</span>
+          <i data-lucide="clock" class="w-4 h-4 text-amber-400"></i>
+        </div>
+        <div class="text-2xl font-bold text-amber-300" id="kpi-pending-orders">0</div>
+        <div class="text-[11px] text-cream-400 mt-1">تحتاج رسالة واتساب أو مراجعة</div>
+      </div>
+      <div class="surface-card rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs text-cream-400">قيد التجهيز / الشحن</span>
+          <i data-lucide="truck" class="w-4 h-4 text-sky-400"></i>
+        </div>
+        <div class="text-2xl font-bold text-sky-300" id="kpi-active-shipping">0</div>
+        <div class="text-[11px] text-cream-400 mt-1" id="kpi-waybill-count">0 ببوليصة مسجلة</div>
+      </div>
+      <div class="surface-card rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs text-cream-400">إجمالي المبيعات</span>
+          <i data-lucide="banknote" class="w-4 h-4 text-gold-500"></i>
+        </div>
+        <div class="text-2xl font-bold text-gold-400" id="kpi-total-revenue">0 ج.م</div>
+        <div class="text-[11px] text-cream-400 mt-1">شامل الشحن (بدون الملغي)</div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 1: ORDERS ================= -->
+    <section id="tab-orders" class="tab-panel">
+      <!-- Filters Bar -->
+      <div class="surface-card rounded-2xl p-4 mb-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+        <div class="flex flex-col sm:flex-row gap-2.5 flex-1">
+          <div class="relative flex-1 max-w-md">
+            <i data-lucide="search" class="w-4 h-4 text-cream-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="filter-search" type="text" placeholder="ابحث برقم الأوردر، اسم العميل، الهاتف، أو رقم البوليصة..." class="input-espresso w-full rounded-xl pr-9 pl-3 py-2 text-sm" />
+          </div>
+          <select id="filter-status" class="input-espresso rounded-xl px-3 py-2 text-sm">
+            <option value="all">كل الحالات</option>
+            <option value="new">جديد (بانتظار التأكيد)</option>
+            <option value="confirmed">تم التأكيد</option>
+            <option value="preparing">جاري التجهيز</option>
+            <option value="shipped">تم الشحن</option>
+            <option value="delivered">تم التسليم</option>
+            <option value="cancelled">ملغي</option>
+          </select>
+          <select id="filter-source" class="input-espresso rounded-xl px-3 py-2 text-sm">
+            <option value="all">كل المصادر</option>
+            <option value="shopify">Shopify</option>
+            <option value="page">رسائل الصفحة / يدوي</option>
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 justify-end text-xs">
+          <button id="btn-download-excel-template" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-espresso-800 hover:bg-espresso-700 text-cream-200 gold-border transition" title="تحميل نموذج شيت إكسيل جاهز للتعبئة">
+            <i data-lucide="file-down" class="w-3.5 h-3.5 text-gold-400"></i>
+            <span>نموذج إكسيل</span>
+          </button>
+          <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gold-500/15 hover:bg-gold-500/25 text-gold-400 border border-gold-500/35 cursor-pointer transition font-medium" title="استيراد مبيعات من ملف Excel أو CSV">
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+            <span>استيراد إكسيل</span>
+            <input id="input-import-excel" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+          </label>
+          <button id="btn-export-excel" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-espresso-800 hover:bg-espresso-700 text-cream-200 gold-border transition" title="تصدير الطلبات الحالية إلى ملف Excel">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-green-400"></i>
+            <span>تصدير إكسيل</span>
+          </button>
+          <span id="orders-showing-count" class="text-cream-400 mr-1">عرض 0 طلب</span>
+        </div>
+      </div>
+
+      <!-- Orders Table -->
+      <div class="surface-card rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-right text-sm">
+            <thead class="bg-espresso-900/90 text-cream-300 border-b border-gold-500/20 text-xs">
+              <tr>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap">رقم الأوردر / المصدر</th>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap">العميل</th>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap">المحافظة / المركز</th>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap">المنتجات</th>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap">الإجمالي</th>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap">الحالة / البوليصة</th>
+                <th class="px-4 py-3 font-semibold whitespace-nowrap text-center">إجراءات سريعة</th>
+              </tr>
+            </thead>
+            <tbody id="orders-tbody" class="divide-y divide-gold-500/10"></tbody>
+          </table>
+        </div>
+        <div id="orders-empty" class="hidden py-12 text-center text-cream-400">
+          <i data-lucide="inbox" class="w-10 h-10 mx-auto mb-2 opacity-50"></i>
+          <p class="text-sm">لا توجد طلبات مطابقة للبحث الحالي.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 2: PRODUCTS ================= -->
+    <section id="tab-products" class="tab-panel hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-cream-100">إدارة منتجات تحويجة</h2>
+          <p class="text-xs text-cream-400">تظهر هذه المنتجات تلقائياً عند تسجيل أوردر يدوي أو تعديل أي أوردر موجود.</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="cost-visibility-badge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] bg-espresso-800 text-cream-300 border border-gold-500/20">
+            <i data-lucide="lock" class="w-3.5 h-3.5 text-gold-500"></i>
+            <span>التكلفة مخفية (تظهر للأدمن فقط)</span>
+          </span>
+          <button id="btn-toggle-admin-preview" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] bg-espresso-800 hover:bg-espresso-700 text-gold-400 gold-border transition" title="للمعاينة المحلية قبل ربط Supabase">
+            <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+            <span>معاينة كأدمن</span>
+          </button>
+          <button id="btn-add-product" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>إضافة منتج جديد</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" id="products-grid"></div>
+    </section>
+
+    <!-- ================= TAB 3: LOCATIONS & SHIPPING ================= -->
+    <section id="tab-locations" class="tab-panel hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-cream-100">المحافظات والمراكز وأسعار الشحن</h2>
+          <p class="text-xs text-cream-400">أضف كل محافظة ومراكزها وسعر الشحن لكل مكان ليُحسب الشحن تلقائياً في الطلبات.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-add-governorate" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>إضافة محافظة</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Governorates List -->
+        <div class="surface-card rounded-2xl p-4">
+          <h3 class="text-sm font-bold text-gold-400 mb-3">المحافظات المسجلة</h3>
+          <div id="gov-list" class="flex flex-col gap-1.5 max-h-[500px] overflow-y-auto pl-1"></div>
+        </div>
+
+        <!-- Centers & Prices for Selected Governorate -->
+        <div class="surface-card rounded-2xl p-4 lg:col-span-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-gold-500/15">
+            <div>
+              <h3 class="text-base font-bold text-cream-100" id="selected-gov-title">اختر محافظة</h3>
+              <p class="text-xs text-cream-400" id="selected-gov-subtitle">يمكنك تعديل سعر الشحن لكل مركز أو إضافة مراكز جديدة.</p>
+            </div>
+            <button id="btn-delete-gov" class="text-xs px-2.5 py-1.5 rounded-lg bg-red-950/50 text-red-300 border border-red-500/30 hover:bg-red-900/60 transition">
+              حذف المحافظة
+            </button>
+          </div>
+
+          <!-- Add Center Form -->
+          <form id="form-add-center" class="flex flex-col sm:flex-row gap-2 mb-4">
+            <input id="input-center-name" type="text" required placeholder="اسم المركز / المنطقة (مثال: مدينة نصر)" class="input-espresso flex-1 rounded-xl px-3 py-2 text-sm" />
+            <input id="input-center-price" type="number" min="0" step="1" required placeholder="سعر الشحن (ج.م)" class="input-espresso sm:w-36 rounded-xl px-3 py-2 text-sm" />
+            <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition whitespace-nowrap">
+              + إضافة مركز
+            </button>
+          </form>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-right text-sm">
+              <thead class="text-xs text-cream-400 border-b border-gold-500/15">
+                <tr>
+                  <th class="py-2 px-2">المركز / المنطقة</th>
+                  <th class="py-2 px-2 w-40">سعر الشحن (ج.م)</th>
+                  <th class="py-2 px-2 w-24 text-center">إجراء</th>
+                </tr>
+              </thead>
+              <tbody id="centers-tbody" class="divide-y divide-gold-500/10"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 4: WHATSAPP TEMPLATES ================= -->
+    <section id="tab-templates" class="tab-panel hidden">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-cream-100">قوالب رسائل واتساب الجاهزة</h2>
+          <p class="text-xs text-cream-400">استخدم المتغيرات التالية داخل الرسالة لتُملأ تلقائياً ببيانات العميل والأوردر.</p>
+        </div>
+        <button id="btn-add-template" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>قالب جديد</span>
+        </button>
+      </div>
+
+      <!-- Placeholders Guide -->
+      <div class="surface-card rounded-2xl p-3.5 mb-4 flex flex-wrap gap-2 items-center text-xs">
+        <span class="text-cream-400 ml-1">المتغيرات المتاحة:</span>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{name}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{order_id}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{items}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{subtotal}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{shipping}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{total}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{governorate}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{center}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{address}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{waybill}</code>
+        <code class="px-2 py-0.5 rounded bg-espresso-900 text-gold-400 border border-gold-500/20">{shipping_company}</code>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="templates-grid"></div>
+    </section>
+
+    <!-- ================= TAB 5: SHOPIFY SYNC & LOG ================= -->
+    <section id="tab-sync" class="tab-panel hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Integration Blueprint -->
+        <div class="surface-card rounded-2xl p-5">
+          <h2 class="text-base font-bold text-gold-400 mb-3 flex items-center gap-2">
+            <i data-lucide="plug-zap" class="w-4 h-4"></i>
+            <span>آلية الربط الحقيقي مع Shopify (Two-Way Sync)</span>
+          </h2>
+          <p class="text-xs text-cream-300 leading-relaxed mb-4">
+            لتشغيل الربط المباشر مع متجر تحويجة على Shopify بشكل آمن ومستقر، ستحتاج لخادم وسيط (Backend مثل Node.js أو Laravel أو Next.js API) مع قاعدة بيانات (PostgreSQL / Supabase).
+          </p>
+          <div class="space-y-3 text-xs">
+            <div class="p-3 rounded-xl bg-espresso-900 border border-gold-500/15">
+              <div class="font-bold text-cream-100 mb-1">1) من Shopify ← سايت الأوبريشن (Webhook)</div>
+              <p class="text-cream-400 leading-relaxed">
+                عند حدوث <code class="text-gold-400">orders/create</code> أو <code class="text-gold-400">orders/updated</code> على Shopify، يُرسل طلب POST تلقائي إلى Endpoint السيرفر مع التحقق من <code class="text-gold-400">X-Shopify-Hmac-Sha256</code>، ثم يظهر الطلب فوراً في جدول العمليات.
+              </p>
+            </div>
+            <div class="p-3 rounded-xl bg-espresso-900 border border-gold-500/15">
+              <div class="font-bold text-cream-100 mb-1">2) من سايت الأوبريشن ← Shopify (Admin API)</div>
+              <p class="text-cream-400 leading-relaxed">
+                عند تعديل الأوردر أو إضافة رقم البوليصة أو تسجيل أوردر يدوي، يستدعي السيرفر GraphQL Admin API (<code class="text-gold-400">orderEditBegin</code> / <code class="text-gold-400">fulfillmentCreate</code> / <code class="text-gold-400">orderCreate</code>) ليُحدّث Shopify تلقائياً.
+              </p>
+            </div>
+            <div class="p-3 rounded-xl bg-espresso-900 border border-gold-500/15">
+              <div class="font-bold text-cream-100 mb-1">3) ربط رقم البوليصة وشركات الشحن</div>
+              <p class="text-cream-400 leading-relaxed">
+                إضافة رقم البوليصة هنا تُحفظ على الأوردر وتُجهَّز في قالب واتساب الشحن وتُرسل كـ <code class="text-gold-400">tracking_number</code> في Shopify لتحديث حالة الشحن عند العميل.
+              </p>
+            </div>
+          </div>
+
+          <div class="mt-4 pt-4 border-t border-gold-500/15">
+            <h3 class="text-xs font-bold text-cream-200 mb-2">إعدادات المتجر (تُحفظ محلياً كمرجع)</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input id="setting-store-domain" type="text" placeholder="tahweega.myshopify.com" class="input-espresso rounded-xl px-3 py-2 text-xs" />
+              <input id="setting-webhook-url" type="text" placeholder="https://ops.tahweega.com/api/shopify/webhook" class="input-espresso rounded-xl px-3 py-2 text-xs" />
+            </div>
+            <button id="btn-save-settings" class="mt-2.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">حفظ الإعدادات</button>
+          </div>
+        </div>
+
+        <!-- Sync Activity Log -->
+        <div class="surface-card rounded-2xl p-5 flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-bold text-cream-100 flex items-center gap-2">
+              <i data-lucide="activity" class="w-4 h-4 text-gold-500"></i>
+              <span>سجل أحداث المزامنة (تجريبي)</span>
+            </h2>
+            <button id="btn-clear-log" class="text-xs text-cream-400 hover:text-cream-100 transition">مسح السجل</button>
+          </div>
+          <div id="sync-log-list" class="space-y-2 max-h-[420px] overflow-y-auto flex-1 pl-1"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ================= MODAL: ORDER DETAILS / CREATE / EDIT ================= -->
+  <div id="modal-order" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
+    <div class="surface-card rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl border border-gold-500/35">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-gold-500/20 bg-espresso-900">
+        <div>
+          <h3 id="modal-order-title" class="text-base font-bold text-cream-100">تفاصيل الأوردر</h3>
+          <p id="modal-order-subtitle" class="text-xs text-cream-400 mt-0.5"></p>
+        </div>
+        <button data-close-modal="modal-order" class="p-1.5 rounded-lg hover:bg-espresso-700 text-cream-300 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="form-order" class="overflow-y-auto p-5 space-y-5 flex-1">
+        <input type="hidden" id="order-field-id" />
+
+        <!-- Source & Status & Shopify Link -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">مصدر الأوردر</label>
+            <select id="order-field-source" class="input-espresso w-full rounded-xl px-3 py-2 text-sm">
+              <option value="page">رسائل الصفحة / يدوي</option>
+              <option value="shopify">Shopify</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">حالة الأوردر</label>
+            <select id="order-field-status" class="input-espresso w-full rounded-xl px-3 py-2 text-sm">
+              <option value="new">جديد (بانتظار التأكيد)</option>
+              <option value="confirmed">تم التأكيد</option>
+              <option value="preparing">جاري التجهيز</option>
+              <option value="shipped">تم الشحن</option>
+              <option value="delivered">تم التسليم</option>
+              <option value="cancelled">ملغي</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">رقم Shopify Order</label>
+            <input id="order-field-shopify-id" type="text" placeholder="#1045 (تلقائي لطلبات المتجر)" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+        </div>
+
+        <!-- Customer Info -->
+        <div class="p-4 rounded-xl bg-espresso-900/70 border border-gold-500/15 space-y-3">
+          <h4 class="text-xs font-bold text-gold-400">بيانات العميل والعنوان</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-cream-300 mb-1">اسم العميل *</label>
+              <input id="order-field-name" type="text" required class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs text-cream-300 mb-1">رقم الهاتف / واتساب *</label>
+              <input id="order-field-phone" type="tel" required placeholder="010xxxxxxxx" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs text-cream-300 mb-1">المحافظة *</label>
+              <select id="order-field-gov" required class="input-espresso w-full rounded-xl px-3 py-2 text-sm"></select>
+            </div>
+            <div>
+              <label class="block text-xs text-cream-300 mb-1">المركز / المنطقة *</label>
+              <select id="order-field-center" required class="input-espresso w-full rounded-xl px-3 py-2 text-sm"></select>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">العنوان بالتفصيل *</label>
+            <input id="order-field-address" type="text" required placeholder="اسم الشارع، رقم العمارة، الدور، الشقة، علامة مميزة..." class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+        </div>
+
+        <!-- Order Items -->
+        <div class="p-4 rounded-xl bg-espresso-900/70 border border-gold-500/15 space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold text-gold-400">المنتجات المطلوبة</h4>
+            <button type="button" id="btn-add-order-item" class="text-xs px-2.5 py-1 rounded-lg bg-espresso-700 hover:bg-espresso-600 text-gold-400 transition">
+              + إضافة منتج
+            </button>
+          </div>
+          <div id="order-items-container" class="space-y-2"></div>
+        </div>
+
+        <!-- Shipping & Waybill -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">شركة الشحن</label>
+            <input id="order-field-shipping-company" type="text" placeholder="مثال: بوسطة / أرامكس / Mylerz" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">رقم البوليصة (Tracking)</label>
+            <input id="order-field-waybill" type="text" placeholder="أدخل رقم البوليصة" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">سعر الشحن (ج.م)</label>
+            <input id="order-field-shipping-cost" type="number" min="0" step="1" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+        </div>
+
+        <!-- Notes & Totals -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">ملاحظات داخلية / طلب خاص من العميل</label>
+            <textarea id="order-field-notes" rows="2" placeholder="مثال: بدون حبهان / الاتصال قبل التسليم بساعة..." class="input-espresso w-full rounded-xl px-3 py-2 text-sm"></textarea>
+          </div>
+          <div class="rounded-xl bg-espresso-950 p-3.5 border border-gold-500/25 space-y-1.5 text-sm">
+            <div class="flex justify-between text-cream-300 text-xs">
+              <span>إجمالي المنتجات:</span>
+              <span id="order-calc-subtotal">0 ج.م</span>
+            </div>
+            <div class="flex justify-between text-cream-300 text-xs">
+              <span>تكلفة الشحن:</span>
+              <span id="order-calc-shipping">0 ج.م</span>
+            </div>
+            <div class="flex justify-between font-bold text-gold-400 pt-1.5 border-t border-gold-500/20">
+              <span>الإجمالي النهائي:</span>
+              <span id="order-calc-total">0 ج.م</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gold-500/20">
+          <div class="flex items-center gap-2">
+            <button type="button" id="btn-modal-delete-order" class="hidden px-3 py-2 rounded-xl text-xs bg-red-950/60 hover:bg-red-900/70 text-red-300 border border-red-500/30 transition">
+              حذف الأوردر
+            </button>
+            <button type="button" id="btn-modal-open-wa" class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs bg-emerald-700/80 hover:bg-emerald-600 text-white transition">
+              <i data-lucide="message-circle" class="w-4 h-4"></i>
+              <span>إرسال واتساب</span>
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" data-close-modal="modal-order" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 hover:bg-espresso-700 text-cream-200 transition">إلغاء</button>
+            <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950 transition">
+              حفظ ومزامنة الأوردر
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: WHATSAPP SEND ================= -->
+  <div id="modal-whatsapp" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
+    <div class="surface-card rounded-2xl w-full max-w-xl overflow-hidden flex flex-col shadow-2xl border border-gold-500/35">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-gold-500/20 bg-espresso-900">
+        <div>
+          <h3 class="text-base font-bold text-cream-100 flex items-center gap-2">
+            <i data-lucide="message-circle" class="w-5 h-5 text-green-400"></i>
+            <span>إرسال رسالة واتساب للعميل</span>
+          </h3>
+          <p id="wa-customer-info" class="text-xs text-cream-400 mt-0.5"></p>
+        </div>
+        <button data-close-modal="modal-whatsapp" class="p-1.5 rounded-lg hover:bg-espresso-700 text-cream-300 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs text-cream-300 mb-1.5">اختر قالب الرسالة</label>
+          <select id="wa-template-select" class="input-espresso w-full rounded-xl px-3 py-2 text-sm"></select>
+        </div>
+        <div>
+          <label class="block text-xs text-cream-300 mb-1.5">معاينة وتعديل نص الرسالة قبل الإرسال</label>
+          <textarea id="wa-message-preview" rows="8" class="input-espresso w-full rounded-xl p-3 text-sm leading-relaxed"></textarea>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <button id="btn-wa-copy" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs bg-espresso-800 hover:bg-espresso-700 text-cream-100 gold-border transition">
+            <i data-lucide="copy" class="w-4 h-4"></i>
+            <span>نسخ النص</span>
+          </button>
+          <div class="flex items-center gap-2">
+            <button data-close-modal="modal-whatsapp" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 hover:bg-espresso-700 text-cream-200 transition">إغلاق</button>
+            <a id="btn-wa-send-link" href="https://wa.me/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-500 text-white transition">
+              <i data-lucide="send" class="w-4 h-4"></i>
+              <span>فتح واتساب وإرسال</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: PRODUCT ================= -->
+  <div id="modal-product" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3">
+    <div class="surface-card rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-gold-500/35">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-gold-500/20 bg-espresso-900">
+        <h3 id="modal-product-title" class="text-base font-bold text-cream-100">إضافة منتج</h3>
+        <button data-close-modal="modal-product" class="p-1.5 rounded-lg hover:bg-espresso-700 text-cream-300"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="form-product" class="p-5 space-y-3">
+        <input type="hidden" id="prod-id" />
+        <div>
+          <label class="block text-xs text-cream-300 mb-1">اسم المنتج *</label>
+          <input id="prod-name" type="text" required placeholder="مثال: بن عربي فخم - 250 جم" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">كود المنتج (SKU) *</label>
+            <input id="prod-sku" type="text" required placeholder="THW-AR-250" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">الوزن / الحجم</label>
+            <input id="prod-variant" type="text" placeholder="250 جم" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">السعر (ج.م) *</label>
+            <input id="prod-price" type="number" min="0" step="1" required class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-cream-300 mb-1">المخزون المتاح</label>
+            <input id="prod-stock" type="number" min="0" step="1" value="50" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div id="prod-cost-field-wrap" class="hidden">
+          <label class="block text-xs text-gold-400 mb-1 flex items-center gap-1">
+            <i data-lucide="lock" class="w-3 h-3"></i>
+            <span>التكلفة (خاصة بالأدمن فقط — ج.م)</span>
+          </label>
+          <input id="prod-cost" type="number" min="0" step="0.5" placeholder="مخفية عن باقي الموظفين" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" data-close-modal="modal-product" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 text-cream-200">إلغاء</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950">حفظ المنتج</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: GOVERNORATE ================= -->
+  <div id="modal-gov" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3">
+    <div class="surface-card rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl border border-gold-500/35">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-gold-500/20 bg-espresso-900">
+        <h3 class="text-base font-bold text-cream-100">إضافة محافظة جديدة</h3>
+        <button data-close-modal="modal-gov" class="p-1.5 rounded-lg hover:bg-espresso-700 text-cream-300"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="form-gov" class="p-5 space-y-3">
+        <div>
+          <label class="block text-xs text-cream-300 mb-1">اسم المحافظة *</label>
+          <input id="new-gov-name" type="text" required placeholder="مثال: الفيوم" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-cream-300 mb-1">سعر الشحن الافتراضي للمركز الأول (ج.م) *</label>
+          <input id="new-gov-price" type="number" min="0" step="1" required value="65" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-cream-300 mb-1">أول مركز / منطقة</label>
+          <input id="new-gov-center" type="text" placeholder="مثال: بندر الفيوم" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" data-close-modal="modal-gov" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 text-cream-200">إلغاء</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950">إضافة</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: TEMPLATE ================= -->
+  <div id="modal-template" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3">
+    <div class="surface-card rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl border border-gold-500/35">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-gold-500/20 bg-espresso-900">
+        <h3 id="modal-template-title" class="text-base font-bold text-cream-100">تعديل قالب واتساب</h3>
+        <button data-close-modal="modal-template" class="p-1.5 rounded-lg hover:bg-espresso-700 text-cream-300"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="form-template" class="p-5 space-y-3">
+        <input type="hidden" id="tpl-id" />
+        <div>
+          <label class="block text-xs text-cream-300 mb-1">اسم القالب *</label>
+          <input id="tpl-name" type="text" required placeholder="مثال: رسالة تأكيد الأوردر" class="input-espresso w-full rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-cream-300 mb-1">نص الرسالة *</label>
+          <textarea id="tpl-body" rows="7" required class="input-espresso w-full rounded-xl p-3 text-sm leading-relaxed"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="modal-template" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 text-cream-200">إلغاء</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-espresso-950">حفظ القالب</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: CONFIRM DELETE ================= -->
+  <div id="modal-confirm" class="fixed inset-0 z-[60] hidden items-center justify-center bg-black/75 backdrop-blur-sm p-3">
+    <div class="surface-card rounded-2xl w-full max-w-sm p-5 shadow-2xl border border-red-500/35">
+      <h3 class="text-base font-bold text-cream-100 mb-2">تأكيد الحذف</h3>
+      <p id="confirm-message" class="text-sm text-cream-300 mb-5">هل أنت متأكد من الحذف؟</p>
+      <div class="flex justify-end gap-2">
+        <button id="btn-confirm-cancel" class="px-4 py-2 rounded-xl text-xs bg-espresso-800 text-cream-200">إلغاء</button>
+        <button id="btn-confirm-ok" class="px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white">تأكيد الحذف</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'tahweega_ops_state_v2';
+
+    const STATUS_META = {
+      new:       { label: 'جديد',        cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+      confirmed: { label: 'تم التأكيد',  cls: 'bg-gold-500/15 text-gold-400 border-gold-500/30' },
+      preparing: { label: 'جاري التجهيز', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
+      shipped:   { label: 'تم الشحن',    cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+      delivered: { label: 'تم التسليم',  cls: 'bg-green-500/15 text-green-300 border-green-500/30' },
+      cancelled: { label: 'ملغي',        cls: 'bg-red-500/15 text-red-300 border-red-500/30' }
+    };
+
+    const DEFAULT_STATE = {
+      settings: {
+        storeDomain: 'tahweega.myshopify.com',
+        webhookUrl: 'https://ops.tahweega.com/api/shopify/webhook'
+      },
+      products: [
+        {
+                "id": "p1",
+                "sku": "THW-TRK-01",
+                "category": "البن التركي",
+                "name": "كلاسيك فاتح سادة",
+                "variant": "250 جم",
+                "price": 195,
+                "cost": 105,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا-تحميص فاتح -طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام تقيل ومكسرات شوية -يناسب الذوق العام"
+        },
+        {
+                "id": "p2",
+                "sku": "THW-TRK-02",
+                "category": "البن التركي",
+                "name": "كلاسيك فاتح محوج",
+                "variant": "250 جم",
+                "price": 220,
+                "cost": 119,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا-تحميص فاتح-طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام تقيل مع تحويجة مميزة ومكسرات شوية -يناسب الذوق العام"
+        },
+        {
+                "id": "p3",
+                "sku": "THW-TRK-03",
+                "category": "البن التركي",
+                "name": "كلاسيك وسط سادة",
+                "variant": "250 جم",
+                "price": 195,
+                "cost": 105,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا-تحميص وسط -طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام تقيل ومكسرات شوية -يناسب الذوق العام"
+        },
+        {
+                "id": "p4",
+                "sku": "THW-TRK-04",
+                "category": "البن التركي",
+                "name": "كلاسيك وسط محوج",
+                "variant": "250 جم",
+                "price": 220,
+                "cost": 119,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا-تحميص وسط-طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام تقيل مع تحويجة مميزة ومكسرات شوية -يناسب الذوق العام"
+        },
+        {
+                "id": "p5",
+                "sku": "THW-TRK-05",
+                "category": "البن التركي",
+                "name": "كلاسيك غامق سادة",
+                "variant": "250 جم",
+                "price": 210,
+                "cost": 111,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا-تحميص غامق -طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام تقيل ومكسرات شوية -يناسب الذوق العام"
+        },
+        {
+                "id": "p6",
+                "sku": "THW-TRK-06",
+                "category": "البن التركي",
+                "name": "كلاسيك غامق محوج",
+                "variant": "250 جم",
+                "price": 225,
+                "cost": 124,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا-تحميص غامق-طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام تقيل مع تحويجة مميزة ومكسرات شوية -يناسب الذوق العام"
+        },
+        {
+                "id": "p7",
+                "sku": "THW-TRK-07",
+                "category": "البن التركي",
+                "name": "بلاتينم فاتح سادة",
+                "variant": "250 جم",
+                "price": 240,
+                "cost": 113,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا مع زيادة نسبة الارابيكا-تحميص فاتح -طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوسط وبتدي طعم ميكس شوكليت ومكسرات -يناسب gen z اكتر شيء طعمها مناسب حتي لو مش من عشاق القهوة"
+        },
+        {
+                "id": "p8",
+                "sku": "THW-TRK-08",
+                "category": "البن التركي",
+                "name": "بلاتينم فاتح محوج",
+                "variant": "250 جم",
+                "price": 260,
+                "cost": 126,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا مع زيادة نسبة الارابيكا-تحميص فاتح-طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوسط  مع تحويجة مميزة وبتدي طعم ميكس شوكليت ومكسرات -يناسب gen z اكتر شيء طعمها مناسب حتي لو مش من عشاق القهوة"
+        },
+        {
+                "id": "p9",
+                "sku": "THW-TRK-09",
+                "category": "البن التركي",
+                "name": "بلاتينم وسط سادة",
+                "variant": "250 جم",
+                "price": 240,
+                "cost": 113,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا مع زيادة نسبة الارابيكا-تحميص وسط -طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوسط وبتدي طعم ميكس شوكليت ومكسرات -يناسب gen z اكتر شيء طعمها مناسب حتي لو مش من عشاق القهوة"
+        },
+        {
+                "id": "p10",
+                "sku": "THW-TRK-10",
+                "category": "البن التركي",
+                "name": "بلاتينم وسط محوج",
+                "variant": "250 جم",
+                "price": 260,
+                "cost": 126,
+                "stock": 50,
+                "description": "قهوة تركي سادة -ميكس مابين الروبيستا والارابيكا مع زيادة نسبة الارابيكا-تحميص وسط-طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوسط  مع تحويجة مميزة وبتدي طعم ميكس شوكليت ومكسرات -يناسب gen z اكتر شيء طعمها مناسب حتي لو مش من عشاق القهوة"
+        },
+        {
+                "id": "p11",
+                "sku": "THW-TRK-11",
+                "category": "البن التركي",
+                "name": "بريميم وسط سادة",
+                "variant": "250 جم",
+                "price": 280,
+                "cost": 140,
+                "stock": 50,
+                "description": "قهوة تركي سادة -حبوب ارابيكا 100%-تحميص وسط -طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوسط وبتدي طعم دارك شوكليت  -يناسب الكيفة اللي بيحبو التيست القوي التقيل زي محبين الاسبريسو"
+        },
+        {
+                "id": "p12",
+                "sku": "THW-TRK-12",
+                "category": "البن التركي",
+                "name": "بريميم وسط محوج",
+                "variant": "250 جم",
+                "price": 300,
+                "cost": 153,
+                "stock": 50,
+                "description": "قهوة تركي سادة -حبوب ارابيكا 100%-تحميص وسط-تحميص وسط-طحن تركي ناعم-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوسط وبتدي طعم دارك شوكليت  -يناسب الكيفة اللي بيحبو التيست القوي التقيل زي محبين الاسبريسو"
+        },
+        {
+                "id": "p13",
+                "sku": "THW-FLV-01",
+                "category": "بن النكهات",
+                "name": "فرنساوي سادة",
+                "variant": "250 جم",
+                "price": 180,
+                "cost": 96,
+                "stock": 50,
+                "description": "مكوناتها بن حبشي ف بالتالي هي 100 % ارابيكا مع كريمر ولبن وفليفرز-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي-بتناسب عشاق القهوة الفليفر وبتناسب الجميع"
+        },
+        {
+                "id": "p14",
+                "sku": "THW-FLV-02",
+                "category": "بن النكهات",
+                "name": "فرنساوي بندق",
+                "variant": "250 جم",
+                "price": 220,
+                "cost": 120,
+                "stock": 50,
+                "description": "مكوناتها بن حبشي ف بالتالي هي 100 % ارابيكا مع كريمر ولبن وفليفرز ونكهة البندق-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي-بتناسب عشاق القهوة الفليفر وبتناسب الجميع"
+        },
+        {
+                "id": "p15",
+                "sku": "THW-FLV-03",
+                "category": "بن النكهات",
+                "name": "فرنساوي كراميل",
+                "variant": "250 جم",
+                "price": 200,
+                "cost": 106,
+                "stock": 50,
+                "description": "مكوناتها بن حبشي ف بالتالي هي 100 % ارابيكا مع كريمر ولبن وفليفرز ونكهة الكراميل-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي-بتناسب عشاق القهوة الفليفر وبتناسب الجميع"
+        },
+        {
+                "id": "p16",
+                "sku": "THW-FLV-04",
+                "category": "بن النكهات",
+                "name": "فرنساوي سولتيد كراميل",
+                "variant": "250 جم",
+                "price": 200,
+                "cost": 106,
+                "stock": 50,
+                "description": "مكوناتها بن حبشي ف بالتالي هي 100 % ارابيكا مع كريمر ولبن وفليفرز ونكهة سولتيد كراميل-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي-بتناسب عشاق القهوة الفليفر وبتناسب الجميع"
+        },
+        {
+                "id": "p17",
+                "sku": "THW-FLV-05",
+                "category": "بن النكهات",
+                "name": "فرنساوي فانيليا",
+                "variant": "250 جم",
+                "price": 200,
+                "cost": 106,
+                "stock": 50,
+                "description": "مكوناتها بن حبشي ف بالتالي هي 100 % ارابيكا مع كريمر ولبن وفليفرز ونكهة الفانيليا-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي-بتناسب عشاق القهوة الفليفر وبتناسب الجميع"
+        },
+        {
+                "id": "p18",
+                "sku": "THW-ESP-01",
+                "category": "الاسبريسو",
+                "name": "اسبريسو سجنتشر",
+                "variant": "250 جم",
+                "price": 320,
+                "cost": 174,
+                "stock": 50,
+                "description": "اسبريسو-100% ارابيكا-بتطحن علي حسب ماكينة او حسب رغبة العميل-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - بتناسب عشاق الاسبريسو لو عايز شوت اسبريسو يظبط دماغك"
+        },
+        {
+                "id": "p19",
+                "sku": "THW-ESP-02",
+                "category": "الاسبريسو",
+                "name": "اسبريسو تيربو",
+                "variant": "250 جم",
+                "price": 280,
+                "cost": 154,
+                "stock": 50,
+                "description": "اسبريسو-70% 30%-بتطحن علي حسب ماكينة او حسب رغبة العميل-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - بتناسب عشاق الاسبريسو لو عايز شوت اسبريسو يظبط دماغك او مع اللبن"
+        },
+        {
+                "id": "p20",
+                "sku": "THW-ESP-03",
+                "category": "الاسبريسو",
+                "name": "اسبريسو راش",
+                "variant": "250 جم",
+                "price": 250,
+                "cost": 132,
+                "stock": 50,
+                "description": "اسبريسو-60% 40%-بتطحن علي حسب ماكينة او حسب رغبة العميل-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - بتناسب عشاق الاسبريسو لو عايز شوت اسبريسو يظبط دماغك او مع اللبن"
+        },
+        {
+                "id": "p21",
+                "sku": "THW-SGL-01",
+                "category": "single origin",
+                "name": "برازيلي",
+                "variant": "250 جم",
+                "price": 230,
+                "cost": 129,
+                "stock": 50,
+                "description": "قهوة من البرازيل 100 % ارابيكا-محمص تحميص وسط يناسب القهوة التركي -الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي - قوام متوازن ونكهات من مكسرات وكاكاو -يناسب الذوق العام"
+        },
+        {
+                "id": "p22",
+                "sku": "THW-SGL-02",
+                "category": "single origin",
+                "name": "كولومبي",
+                "variant": "250 جم",
+                "price": 320,
+                "cost": 191,
+                "stock": 50,
+                "description": "قهوة من كولومبيا 100 % ارابيكا-محمص تحميص وسط يناسب القهوة التركي -الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي -الذي يجمع بين المذاق الناعم والقوام المتوازن والرائحة الغنية.يتميز بطابع متناسق مع لمسات من الكراميل والفواكه والمكسرات، وحموضة متوسطة تضيف انتعاشًا لطيفًا للمذاق.-يناسب الذوق العام"
+        },
+        {
+                "id": "p23",
+                "sku": "THW-SGL-03",
+                "category": "single origin",
+                "name": "حبشي",
+                "variant": "250 جم",
+                "price": 230,
+                "cost": 129,
+                "stock": 50,
+                "description": "قهوة من اثيوبيا 100 % ارابيكا-محمص تحميص وسط يناسب القهوة التركي -الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي -يتميز بطابع عطري مميز ومذاق غني، مع لمسات فاكهية وزهرية وحموضة لطيفة -يناسب الذوق العام"
+        },
+        {
+                "id": "p24",
+                "sku": "THW-SGL-04",
+                "category": "single origin",
+                "name": "يمني",
+                "variant": "250 جم",
+                "price": 590,
+                "cost": 348,
+                "stock": 50,
+                "description": "من أرض القهوة العريقة اليمن  100 % ارابيكا-محمص تحميص وسط يناسب القهوة التركي -الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي -ليقدم لك تجربة استثنائية تجمع بين الأصالة وعمق النكهة-يتميز بشخصية غنية ومذاق معقد، مع لمسات من الفواكه المجففة والتوابل ونفحات عطرية مميزة -يناسب الذوق العام"
+        },
+        {
+                "id": "p25",
+                "sku": "THW-WNT-01",
+                "category": "مشروبات شتوية",
+                "name": "سحلب",
+                "variant": "250 جم",
+                "price": 60,
+                "cost": 30,
+                "stock": 50,
+                "description": "سحلب"
+        },
+        {
+                "id": "p26",
+                "sku": "THW-WNT-02",
+                "category": "مشروبات شتوية",
+                "name": "بودر شوكليت",
+                "variant": "250 جم",
+                "price": 240,
+                "cost": 136,
+                "stock": 50,
+                "description": "بودر شوكليت بلجيكي-الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي"
+        },
+        {
+                "id": "p27",
+                "sku": "THW-SPC-01",
+                "category": "قهوة مميزة",
+                "name": "قهوة تيتان(جينسينج)",
+                "variant": "250 جم",
+                "price": 280,
+                "cost": 160,
+                "stock": 50,
+                "description": "قهوة بريميم مع تحويجتنا المميزة -الوزن المتاح يبدا من 125 جرام صافي والكمية متاحة بقي لاكبر قدر عادي-بتدي باور ف بالتالي بتناسب الرياضيين والمتزوجين"
+        },
+        {
+                "id": "p28",
+                "sku": "THW-SPC-02",
+                "category": "قهوة مميزة",
+                "name": "قهوة عربي",
+                "variant": "250 جم",
+                "price": 230,
+                "cost": 130,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p29",
+                "sku": "THW-SPC-03",
+                "category": "قهوة مميزة",
+                "name": "قهوة تخسيس",
+                "variant": "250 جم",
+                "price": 185,
+                "cost": 101,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p30",
+                "sku": "THW-INS-01",
+                "category": "قهوة سريعة التحضير",
+                "name": "نسكافيه كلاسيك",
+                "variant": "250 جم",
+                "price": 285,
+                "cost": 171,
+                "stock": 50,
+                "description": "النسكافيه الكلاسيك بديل للقهوة ويستخدم في مشروبات الايس كوفي بديلا للاسبريسو بيناسب اللي بيحب يشرب حاجه قريبة من القهوة والاسبريسو بس بنفس التيست والتركيز"
+        },
+        {
+                "id": "p31",
+                "sku": "THW-INS-02",
+                "category": "قهوة سريعة التحضير",
+                "name": "نسكافيه جولد",
+                "variant": "250 جم",
+                "price": 460,
+                "cost": 276,
+                "stock": 50,
+                "description": "نفس وصف الكلاسيك بس ده جودة بريميم"
+        },
+        {
+                "id": "p32",
+                "sku": "THW-NUT-01",
+                "category": "مكسرات",
+                "name": "كاجو",
+                "variant": "250 جم",
+                "price": 230,
+                "cost": 151,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p33",
+                "sku": "THW-NUT-02",
+                "category": "مكسرات",
+                "name": "لوز",
+                "variant": "250 جم",
+                "price": 195,
+                "cost": 138,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p34",
+                "sku": "THW-NUT-03",
+                "category": "مكسرات",
+                "name": "بندق",
+                "variant": "250 جم",
+                "price": 255,
+                "cost": 167,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p35",
+                "sku": "THW-NUT-04",
+                "category": "مكسرات",
+                "name": "فستق",
+                "variant": "250 جم",
+                "price": 295,
+                "cost": 226,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p36",
+                "sku": "THW-NUT-05",
+                "category": "مكسرات",
+                "name": "عين جمل",
+                "variant": "250 جم",
+                "price": 180,
+                "cost": 115,
+                "stock": 50,
+                "description": ""
+        },
+        {
+                "id": "p37",
+                "sku": "THW-NUT-06",
+                "category": "مكسرات",
+                "name": "ميكس مكسرات",
+                "variant": "250 جم",
+                "price": 230,
+                "cost": null,
+                "stock": 50,
+                "description": ""
+        }
+],
+      governorates: [
+        {
+          id: 'g-cairo',
+          name: 'القاهرة',
+          centers: [
+            { id: 'c1', name: 'مدينة نصر', price: 50 },
+            { id: 'c2', name: 'مصر الجديدة', price: 50 },
+            { id: 'c3', name: 'المعادي', price: 50 },
+            { id: 'c4', name: 'التجمع الخامس', price: 55 },
+            { id: 'c5', name: 'شبرا', price: 50 }
+          ]
+        },
+        {
+          id: 'g-giza',
+          name: 'الجيزة',
+          centers: [
+            { id: 'c6', name: 'الدقي والمهندسين', price: 50 },
+            { id: 'c7', name: 'الشيخ زايد', price: 60 },
+            { id: 'c8', name: '6 أكتوبر', price: 60 },
+            { id: 'c9', name: 'فيصل والهرم', price: 55 }
+          ]
+        },
+        {
+          id: 'g-qal',
+          name: 'القليوبية',
+          centers: [
+            { id: 'c10', name: 'بنها', price: 60 },
+            { id: 'c11', name: 'القناطر الخيرية / شلقان', price: 55 },
+            { id: 'c12', name: 'شبرا الخيمة', price: 50 },
+            { id: 'c13', name: 'طوخ', price: 60 }
+          ]
+        },
+        {
+          id: 'g-alex',
+          name: 'الإسكندرية',
+          centers: [
+            { id: 'c14', name: 'سموحة', price: 65 },
+            { id: 'c15', name: 'ميامي وسيدي بشر', price: 65 },
+            { id: 'c16', name: 'العجمي', price: 75 }
+          ]
+        },
+        {
+          id: 'g-dak',
+          name: 'الدقهلية',
+          centers: [
+            { id: 'c17', name: 'المنصورة', price: 70 },
+            { id: 'c18', name: 'طلخا', price: 70 },
+            { id: 'c19', name: 'ميت غمر', price: 70 }
+          ]
+        }
+      ],
+      templates: [
+        {
+          id: 't1',
+          name: 'تأكيد الأوردر',
+          body: 'أهلاً أ/ {name}، شكراً لطلبك من تَحْوِيجَة ☕\n\nتفاصيل طلبك رقم ({order_id}):\n{items}\n\nسعر المنتجات: {subtotal} ج.م\nالشحن ({governorate} - {center}): {shipping} ج.م\nالإجمالي: {total} ج.م\n\nالعنوان: {address}\n\nلو البيانات تمام، رد علينا بكلمة "تأكيد" عشان نبدأ التجهيز فوراً 💛'
+        },
+        {
+          id: 't2',
+          name: 'تم الشحن + رقم البوليصة',
+          body: 'أهلاً أ/ {name}، أوردرك من تَحْوِيجَة ({order_id}) اتسلم لشركة الشحن ({shipping_company}) 🚚\n\nرقم البوليصة للمتابعة: {waybill}\nالإجمالي عند الاستلام: {total} ج.م\n\nبنتمناك تجربة قهوة ممتازة!'
+        },
+        {
+          id: 't3',
+          name: 'تأكيد تعديل الأوردر',
+          body: 'أهلاً أ/ {name}، تم تعديل طلبك رقم ({order_id}) حسب طلبك:\n{items}\n\nالإجمالي الجديد شامل الشحن: {total} ج.م\n\nهل هناك أي تعديل آخر قبل التجهيز؟'
+        },
+        {
+          id: 't4',
+          name: 'متابعة بعد التسليم',
+          body: 'مساء الخير أ/ {name} ☕\nنتمنى تكون طلبية تَحْوِيجَة ({order_id}) عجبتك ووصلتك بأفضل حالة.\nلو حابب تشاركنا رأيك أو تطلب أي توليفة تانية، إحنا دايماً في خدمتك!'
+        }
+      ],
+      orders: [
+        {
+          id: 'THW-1041',
+          shopifyId: '#1041',
+          source: 'shopify',
+          status: 'new',
+          customerName: 'أحمد محمود حسن',
+          phone: '01012345678',
+          governorateId: 'g-cairo',
+          centerId: 'c1',
+          address: 'شارع عباس العقاد، عمارة 22، الدور 4، شقة 8',
+          items: [
+            { productId: 'p11', name: 'بريميم وسط سادة (250 جم)', qty: 2, price: 280 },
+            { productId: 'p26', name: 'بودر شوكليت (250 جم)', qty: 1, price: 240 }
+          ],
+          shippingCost: 50,
+          shippingCompany: '',
+          waybill: '',
+          notes: 'تحميص وسط',
+          createdAt: '2026-12-24 11:20'
+        },
+        {
+          id: 'THW-1040',
+          shopifyId: '#1040',
+          source: 'shopify',
+          status: 'shipped',
+          customerName: 'سارة إبراهيم علي',
+          phone: '01198765432',
+          governorateId: 'g-giza',
+          centerId: 'c7',
+          address: 'الحي الثامن، فيلا 14، بجوار مسجد الشرطة',
+          items: [
+            { productId: 'p18', name: 'اسبريسو سجنتشر (250 جم)', qty: 1, price: 320 }
+          ],
+          shippingCost: 60,
+          shippingCompany: 'بوسطة',
+          waybill: 'BST-88412093',
+          notes: 'الاتصال قبل الوصول بنصف ساعة',
+          createdAt: '2026-12-23 18:45'
+        },
+        {
+          id: 'THW-1039',
+          shopifyId: '',
+          source: 'page',
+          status: 'confirmed',
+          customerName: 'كريم عادل',
+          phone: '01234567890',
+          governorateId: 'g-qal',
+          centerId: 'c11',
+          address: 'شارع النيل، بجوار الكوبري الجديد',
+          items: [
+            { productId: 'p4', name: 'كلاسيك وسط محوج (250 جم)', qty: 2, price: 220 }
+          ],
+          shippingCost: 55,
+          shippingCompany: 'أرامكس',
+          waybill: '',
+          notes: 'طلب قادم من رسائل فيسبوك',
+          createdAt: '2026-12-23 14:10'
+        }
+      ],
+      syncLogs: [
+        { time: '2026-12-24 11:20', type: 'webhook', text: 'استقبال طلب جديد #1041 من Shopify Webhook (تجريبي)' },
+        { time: '2026-12-23 19:02', type: 'api', text: 'إرسال رقم البوليصة BST-88412093 للطلب #1040 إلى Shopify (تجريبي)' },
+        { time: '2026-12-23 14:10', type: 'manual', text: 'تسجيل أوردر يدوي THW-1039 من رسائل الصفحة' }
+      ]
+    };
+
+    let state = loadState();
+    let selectedGovId = state.governorates[0]?.id || null;
+    let activeWaOrderId = null;
+    let pendingConfirmAction = null;
+    let isAdmin = false;
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {}
+    }
+
+    function nowFormatted() {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function addSyncLog(type, text) {
+      state.syncLogs.unshift({ time: nowFormatted(), type, text });
+      if (state.syncLogs.length > 50) state.syncLogs.pop();
+      saveState();
+      renderSyncLogs();
+      if (sb && currentSession) {
+        sb.from('sync_logs').insert({ type, message: text }).then(() => {});
+      }
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const bg = type === 'error'
+        ? 'bg-red-950/95 border-red-500/40 text-red-200'
+        : type === 'info'
+          ? 'bg-espresso-800/95 border-gold-500/40 text-gold-400'
+          : 'bg-espresso-800/95 border-green-500/40 text-green-300';
+      el.className = `pointer-events-auto rounded-xl border px-4 py-2.5 text-xs shadow-xl ${bg} transition-all`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 250);
+      }, 3000);
+    }
+
+    function openModal(id) {
+      const el = document.getElementById(id);
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+      refreshIcons();
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function askConfirm(message, onConfirm) {
+      document.getElementById('confirm-message').textContent = message;
+      pendingConfirmAction = onConfirm;
+      openModal('modal-confirm');
+    }
+
+    function refreshIcons() {
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function getGovName(govId) {
+      return state.governorates.find(g => g.id === govId)?.name || 'غير محدد';
+    }
+
+    function getCenterObj(govId, centerId) {
+      const g = state.governorates.find(x => x.id === govId);
+      return g?.centers.find(c => c.id === centerId) || null;
+    }
+
+    function calcOrderSubtotal(order) {
+      return (order.items || []).reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.price) || 0), 0);
+    }
+
+    function calcOrderTotal(order) {
+      return calcOrderSubtotal(order) + (Number(order.shippingCost) || 0);
+    }
+
+    function formatPhoneForWA(phone) {
+      const digits = String(phone || '').replace(/\D/g, '');
+      if (digits.startsWith('20')) return digits;
+      if (digits.startsWith('0')) return '2' + digits;
+      return '20' + digits;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    // ================= RENDERING =================
+    function renderAll() {
+      renderKPIs();
+      renderOrders();
+      renderProducts();
+      renderLocations();
+      renderTemplates();
+      renderSyncLogs();
+      document.getElementById('setting-store-domain').value = state.settings.storeDomain || '';
+      document.getElementById('setting-webhook-url').value = state.settings.webhookUrl || '';
+      refreshIcons();
+    }
+
+    function renderKPIs() {
+      const orders = state.orders;
+      const shopifyCount = orders.filter(o => o.source === 'shopify').length;
+      const pageCount = orders.filter(o => o.source !== 'shopify').length;
+      const pending = orders.filter(o => o.status === 'new').length;
+      const shipping = orders.filter(o => o.status === 'preparing' || o.status === 'shipped').length;
+      const withWaybill = orders.filter(o => (o.waybill || '').trim().length > 0).length;
+      const revenue = orders
+        .filter(o => o.status !== 'cancelled')
+        .reduce((sum, o) => sum + calcOrderTotal(o), 0);
+
+      document.getElementById('badge-orders-count').textContent = orders.length;
+      document.getElementById('kpi-total-orders').textContent = orders.length;
+      document.getElementById('kpi-source-split').textContent = `${shopifyCount} Shopify · ${pageCount} يدوي`;
+      document.getElementById('kpi-pending-orders').textContent = pending;
+      document.getElementById('kpi-active-shipping').textContent = shipping;
+      document.getElementById('kpi-waybill-count').textContent = `${withWaybill} ببوليصة مسجلة`;
+      document.getElementById('kpi-total-revenue').textContent = `${revenue.toLocaleString('en-US')} ج.م`;
+    }
+
+    function renderOrders() {
+      const q = document.getElementById('filter-search').value.trim().toLowerCase();
+      const statusFilter = document.getElementById('filter-status').value;
+      const sourceFilter = document.getElementById('filter-source').value;
+
+      const filtered = state.orders.filter(o => {
+        if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+        if (sourceFilter !== 'all' && o.source !== sourceFilter) return false;
+        if (q) {
+          const hay = [
+            o.id, o.shopifyId, o.customerName, o.phone, o.waybill,
+            getGovName(o.governorateId), getCenterObj(o.governorateId, o.centerId)?.name || ''
+          ].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      document.getElementById('orders-showing-count').textContent = `عرض ${filtered.length} من ${state.orders.length} طلب`;
+      const tbody = document.getElementById('orders-tbody');
+      const empty = document.getElementById('orders-empty');
+
+      if (!filtered.length) {
+        tbody.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      tbody.innerHTML = filtered.map(o => {
+        const meta = STATUS_META[o.status] || STATUS_META.new;
+        const govName = getGovName(o.governorateId);
+        const centerName = getCenterObj(o.governorateId, o.centerId)?.name || '—';
+        const total = calcOrderTotal(o);
+        const itemsSummary = (o.items || []).map(i => `${escapeHtml(i.name)} × ${i.qty}`).join('، ');
+        const sourceBadge = o.source === 'shopify'
+          ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-lime-500/15 text-lime-300 border border-lime-500/25">Shopify ${escapeHtml(o.shopifyId || '')}</span>`
+          : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/25">رسائل الصفحة</span>`;
+        const waybillHtml = o.waybill
+          ? `<div class="text-[11px] text-sky-300 mt-1 font-mono" dir="ltr">${escapeHtml(o.waybill)}</div>`
+          : `<div class="text-[11px] text-cream-400 mt-1">بدون بوليصة</div>`;
+
+        return `
+          <tr class="hover:bg-espresso-800/60 transition">
+            <td class="px-4 py-3.5 align-top whitespace-nowrap">
+              <div class="font-bold text-cream-100 font-mono text-xs">${escapeHtml(o.id)}</div>
+              <div class="mt-1">${sourceBadge}</div>
+              <div class="text-[10px] text-cream-400 mt-1">${escapeHtml(o.createdAt || '')}</div>
+            </td>
+            <td class="px-4 py-3.5 align-top">
+              <div class="font-semibold text-cream-100 whitespace-nowrap">${escapeHtml(o.customerName)}</div>
+              <div class="text-xs text-cream-300 font-mono mt-0.5" dir="ltr">${escapeHtml(o.phone)}</div>
+            </td>
+            <td class="px-4 py-3.5 align-top">
+              <div class="text-cream-100 text-xs font-medium">${escapeHtml(govName)}</div>
+              <div class="text-cream-400 text-[11px]">${escapeHtml(centerName)}</div>
+            </td>
+            <td class="px-4 py-3.5 align-top max-w-[220px]">
+              <div class="text-xs text-cream-200 line-clamp-2">${itemsSummary || '—'}</div>
+            </td>
+            <td class="px-4 py-3.5 align-top whitespace-nowrap">
+              <div class="font-bold text-gold-400 text-sm">${total.toLocaleString('en-US')} ج.م</div>
+              <div class="text-[10px] text-cream-400">شحن: ${Number(o.shippingCost || 0)} ج.م</div>
+            </td>
+            <td class="px-4 py-3.5 align-top whitespace-nowrap">
+              <span class="inline-block text-[11px] px-2 py-0.5 rounded-full border ${meta.cls}">${meta.label}</span>
+              ${waybillHtml}
+            </td>
+            <td class="px-4 py-3.5 align-top whitespace-nowrap text-center">
+              <div class="inline-flex items-center gap-1.5">
+                <button data-action="whatsapp" data-id="${o.id}" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-green-700/80 hover:bg-green-600 text-white transition" title="إرسال رسالة واتساب">
+                  <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                  <span>واتساب</span>
+                </button>
+                <button data-action="edit-order" data-id="${o.id}" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-espresso-700 hover:bg-espresso-600 text-cream-100 gold-border transition" title="عرض وتعديل الأوردر">
+                  <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                  <span>تعديل</span>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      refreshIcons();
+    }
+
+    function renderProducts() {
+      const grid = document.getElementById('products-grid');
+      if (!state.products.length) {
+        grid.innerHTML = `<div class="col-span-full surface-card rounded-2xl p-10 text-center text-cream-400 text-sm">لا توجد منتجات مضافة بعد.</div>`;
+        return;
+      }
+      grid.innerHTML = state.products.map(p => `
+        <div class="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[10px] font-mono text-gold-400">${escapeHtml(p.sku)}</span>
+                  ${p.category ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-gold-500/15 text-gold-400 border border-gold-500/25">${escapeHtml(p.category)}</span>` : ''}
+                </div>
+                <h3 class="text-base font-bold text-cream-100 mt-1">${escapeHtml(p.name)}</h3>
+                <p class="text-xs text-cream-400 mt-0.5">${escapeHtml(p.variant || '250 جم')}</p>
+                ${isAdmin ? `<p class="text-[11px] text-gold-400 mt-1 flex items-center gap-1"><i data-lucide="lock" class="w-3 h-3"></i><span>التكلفة: ${p.cost !== null && p.cost !== undefined ? `${Number(p.cost)} ج.م · ربح: ${(Number(p.price) - Number(p.cost))} ج.م` : 'غير مسجلة'}</span></p>` : ''}
+              </div>
+              <div class="w-9 h-9 rounded-xl bg-espresso-900 gold-border flex items-center justify-center shrink-0">
+                <i data-lucide="coffee" class="w-4 h-4 text-gold-500"></i>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center justify-between pt-3 border-t border-gold-500/15">
+            <div>
+              <div class="text-lg font-bold text-gold-400">${Number(p.price).toLocaleString('en-US')} ج.م</div>
+              <div class="text-[11px] text-cream-400">المخزون: ${Number(p.stock ?? 0)}</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button data-action="edit-product" data-id="${p.id}" class="p-2 rounded-lg bg-espresso-800 hover:bg-espresso-700 text-cream-200 transition" title="تعديل">
+                <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+              </button>
+              <button data-action="delete-product" data-id="${p.id}" class="p-2 rounded-lg bg-red-950/50 hover:bg-red-900/60 text-red-300 transition" title="حذف">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      `).join('');
+      refreshIcons();
+    }
+
+    function renderLocations() {
+      const govList = document.getElementById('gov-list');
+      if (!state.governorates.some(g => g.id === selectedGovId)) {
+        selectedGovId = state.governorates[0]?.id || null;
+      }
+
+      govList.innerHTML = state.governorates.map(g => {
+        const active = g.id === selectedGovId;
+        return `
+          <button data-action="select-gov" data-id="${g.id}" class="w-full text-right px-3.5 py-2.5 rounded-xl flex items-center justify-between transition ${active ? 'bg-gold-500 text-espresso-950 font-bold' : 'bg-espresso-900/70 hover:bg-espresso-800 text-cream-200 border border-gold-500/10'}">
+            <span>${escapeHtml(g.name)}</span>
+            <span class="text-xs ${active ? 'text-espresso-950/75' : 'text-cream-400'}">${g.centers.length} مركز</span>
+          </button>
+        `;
+      }).join('');
+
+      const gov = state.governorates.find(g => g.id === selectedGovId);
+      const tbody = document.getElementById('centers-tbody');
+      if (!gov) {
+        document.getElementById('selected-gov-title').textContent = 'لا توجد محافظات';
+        document.getElementById('btn-delete-gov').classList.add('hidden');
+        tbody.innerHTML = '';
+        return;
+      }
+      document.getElementById('btn-delete-gov').classList.remove('hidden');
+      document.getElementById('selected-gov-title').textContent = `مراكز ومناطق محافظة ${gov.name}`;
+
+      if (!gov.centers.length) {
+        tbody.innerHTML = `<tr><td colspan="3" class="py-6 text-center text-xs text-cream-400">لا توجد مراكز مضافة في هذه المحافظة بعد.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = gov.centers.map(c => `
+        <tr class="hover:bg-espresso-800/40">
+          <td class="py-2.5 px-2 text-cream-100">${escapeHtml(c.name)}</td>
+          <td class="py-2.5 px-2">
+            <div class="flex items-center gap-1.5">
+              <input data-action="update-center-price" data-gov="${gov.id}" data-center="${c.id}" type="number" min="0" value="${Number(c.price)}" class="input-espresso w-24 rounded-lg px-2 py-1 text-xs" />
+              <span class="text-xs text-cream-400">ج.م</span>
+            </div>
+          </td>
+          <td class="py-2.5 px-2 text-center">
+            <button data-action="delete-center" data-gov="${gov.id}" data-center="${c.id}" class="p-1.5 rounded-lg bg-red-950/50 hover:bg-red-900/60 text-red-300 transition" title="حذف المركز">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+      refreshIcons();
+    }
+
+    function fillTemplate(body, order) {
+      if (!order) return body;
+      const govName = getGovName(order.governorateId);
+      const centerName = getCenterObj(order.governorateId, order.centerId)?.name || '';
+      const itemsText = (order.items || []).map(i => `• ${i.name} × ${i.qty} = ${i.qty * i.price} ج.م`).join('\n');
+      const subtotal = calcOrderSubtotal(order);
+      const total = calcOrderTotal(order);
+      const map = {
+        '{name}': order.customerName || '',
+        '{order_id}': order.shopifyId || order.id || '',
+        '{items}': itemsText || '—',
+        '{subtotal}': subtotal.toLocaleString('en-US'),
+        '{shipping}': Number(order.shippingCost || 0).toLocaleString('en-US'),
+        '{total}': total.toLocaleString('en-US'),
+        '{governorate}': govName,
+        '{center}': centerName,
+        '{address}': order.address || '',
+        '{waybill}': order.waybill || 'لم تصدر بعد',
+        '{shipping_company}': order.shippingCompany || 'شركة الشحن'
+      };
+      let out = body;
+      Object.entries(map).forEach(([k, v]) => {
+        out = out.split(k).join(v);
+      });
+      return out;
+    }
+
+    function renderTemplates() {
+      const grid = document.getElementById('templates-grid');
+      const sampleOrder = state.orders[0] || null;
+      grid.innerHTML = state.templates.map(t => `
+        <div class="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <h3 class="text-sm font-bold text-gold-400 flex items-center gap-1.5">
+                <i data-lucide="message-square-text" class="w-4 h-4"></i>
+                <span>${escapeHtml(t.name)}</span>
+              </h3>
+              <div class="flex items-center gap-1">
+                <button data-action="edit-template" data-id="${t.id}" class="p-1.5 rounded-lg bg-espresso-800 hover:bg-espresso-700 text-cream-200 transition" title="تعديل">
+                  <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+                </button>
+                <button data-action="delete-template" data-id="${t.id}" class="p-1.5 rounded-lg bg-red-950/50 hover:bg-red-900/60 text-red-300 transition" title="حذف">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+            <pre class="whitespace-pre-wrap text-xs text-cream-200 bg-espresso-900/80 border border-gold-500/15 rounded-xl p-3 leading-relaxed font-sans">${escapeHtml(t.body)}</pre>
+          </div>
+          ${sampleOrder ? `
+            <div class="pt-2 border-t border-gold-500/15 flex items-center justify-between text-[11px] text-cream-400">
+              <span>جاهز للإرسال على كل الطلبات بضغطة واحدة</span>
+              <button data-action="preview-template" data-id="${t.id}" class="text-gold-400 hover:underline">تجربة على أحدث طلب</button>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+      refreshIcons();
+    }
+
+    function renderSyncLogs() {
+      const list = document.getElementById('sync-log-list');
+      if (!state.syncLogs.length) {
+        list.innerHTML = `<div class="text-xs text-cream-400 text-center py-8">لا توجد أحداث مسجلة بعد.</div>`;
+        return;
+      }
+      list.innerHTML = state.syncLogs.map(log => {
+        const badge = log.type === 'webhook'
+          ? 'bg-lime-500/15 text-lime-300 border-lime-500/30'
+          : log.type === 'api'
+            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+            : 'bg-gold-500/15 text-gold-400 border-gold-500/30';
+        const label = log.type === 'webhook' ? 'Webhook' : log.type === 'api' ? 'Admin API' : 'يدوي';
+        return `
+          <div class="p-3 rounded-xl bg-espresso-900/80 border border-gold-500/15 flex items-start justify-between gap-3">
+            <div>
+              <div class="text-xs text-cream-100">${escapeHtml(log.text)}</div>
+              <div class="text-[10px] text-cream-400 mt-1 font-mono" dir="ltr">${escapeHtml(log.time)}</div>
+            </div>
+            <span class="text-[10px] px-2 py-0.5 rounded-full border shrink-0 ${badge}">${label}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // ================= ORDER MODAL LOGIC =================
+    function populateGovSelect(selectedId) {
+      const sel = document.getElementById('order-field-gov');
+      sel.innerHTML = state.governorates.map(g =>
+        `<option value="${g.id}" ${g.id === selectedId ? 'selected' : ''}>${escapeHtml(g.name)}</option>`
+      ).join('');
+    }
+
+    function populateCenterSelect(govId, selectedCenterId, updateShippingCost = false) {
+      const gov = state.governorates.find(g => g.id === govId) || state.governorates[0];
+      const sel = document.getElementById('order-field-center');
+      if (!gov || !gov.centers.length) {
+        sel.innerHTML = `<option value="">لا توجد مراكز</option>`;
+        return;
+      }
+      sel.innerHTML = gov.centers.map(c =>
+        `<option value="${c.id}" ${c.id === selectedCenterId ? 'selected' : ''}>${escapeHtml(c.name)} (${c.price} ج.م)</option>`
+      ).join('');
+      if (updateShippingCost) {
+        const chosen = gov.centers.find(c => c.id === sel.value) || gov.centers[0];
+        if (chosen) {
+          document.getElementById('order-field-shipping-cost').value = chosen.price;
+          updateOrderModalTotals();
+        }
+      }
+    }
+
+    function addOrderItemRow(item = null) {
+      const container = document.getElementById('order-items-container');
+      const row = document.createElement('div');
+      row.className = 'order-item-row grid grid-cols-12 gap-2 items-center';
+
+      const defaultProd = item
+        ? (state.products.find(p => p.id === item.productId) || state.products[0])
+        : state.products[0];
+
+      const optionsHtml = state.products.map(p =>
+        `<option value="${p.id}" data-price="${p.price}" data-name="${escapeHtml(p.name + (p.variant ? ' (' + p.variant + ')' : ''))}" ${defaultProd && p.id === defaultProd.id ? 'selected' : ''}>${escapeHtml(p.name)} ${p.variant ? '(' + escapeHtml(p.variant) + ')' : ''} - ${p.price} ج.م</option>`
+      ).join('');
+
+      row.innerHTML = `
+        <select class="item-prod input-espresso col-span-6 sm:col-span-6 rounded-xl px-2.5 py-2 text-xs">${optionsHtml}</select>
+        <input type="number" min="1" value="${item ? item.qty : 1}" class="item-qty input-espresso col-span-2 rounded-xl px-2 py-2 text-xs text-center" />
+        <input type="number" min="0" value="${item ? item.price : (defaultProd ? defaultProd.price : 0)}" class="item-price input-espresso col-span-3 sm:col-span-3 rounded-xl px-2 py-2 text-xs text-center" />
+        <button type="button" class="item-remove col-span-1 flex items-center justify-center p-2 rounded-lg bg-red-950/50 hover:bg-red-900/60 text-red-300">
+          <i data-lucide="x" class="w-3.5 h-3.5"></i>
+        </button>
+      `;
+
+      row.querySelector('.item-prod').addEventListener('change', (e) => {
+        const opt = e.target.selectedOptions[0];
+        if (opt) row.querySelector('.item-price').value = opt.dataset.price || 0;
+        updateOrderModalTotals();
+      });
+      row.querySelector('.item-qty').addEventListener('input', updateOrderModalTotals);
+      row.querySelector('.item-price').addEventListener('input', updateOrderModalTotals);
+      row.querySelector('.item-remove').addEventListener('click', () => {
+        if (container.querySelectorAll('.order-item-row').length > 1) {
+          row.remove();
+          updateOrderModalTotals();
+        } else {
+          showToast('يجب أن يحتوي الأوردر على منتج واحد على الأقل', 'error');
+        }
+      });
+
+      container.appendChild(row);
+      refreshIcons();
+      updateOrderModalTotals();
+    }
+
+    function updateOrderModalTotals() {
+      const rows = document.querySelectorAll('#order-items-container .order-item-row');
+      let subtotal = 0;
+      rows.forEach(r => {
+        const q = Number(r.querySelector('.item-qty').value) || 0;
+        const p = Number(r.querySelector('.item-price').value) || 0;
+        subtotal += q * p;
+      });
+      const shipping = Number(document.getElementById('order-field-shipping-cost').value) || 0;
+      document.getElementById('order-calc-subtotal').textContent = `${subtotal.toLocaleString('en-US')} ج.م`;
+      document.getElementById('order-calc-shipping').textContent = `${shipping.toLocaleString('en-US')} ج.م`;
+      document.getElementById('order-calc-total').textContent = `${(subtotal + shipping).toLocaleString('en-US')} ج.م`;
+    }
+
+    function openNewOrderModal() {
+      document.getElementById('modal-order-title').textContent = 'تسجيل أوردر يدوي (رسائل الصفحة)';
+      document.getElementById('modal-order-subtitle').textContent = 'أضف بيانات العميل والمنتجات وسيتم حساب الشحن تلقائياً.';
+      document.getElementById('order-field-id').value = '';
+      document.getElementById('order-field-source').value = 'page';
+      document.getElementById('order-field-status').value = 'new';
+      document.getElementById('order-field-shopify-id').value = '';
+      document.getElementById('order-field-name').value = '';
+      document.getElementById('order-field-phone').value = '';
+      document.getElementById('order-field-address').value = '';
+      document.getElementById('order-field-shipping-company').value = '';
+      document.getElementById('order-field-waybill').value = '';
+      document.getElementById('order-field-notes').value = '';
+      const firstGovId = state.governorates[0]?.id || '';
+      populateGovSelect(firstGovId);
+      populateCenterSelect(firstGovId, null, true);
+      document.getElementById('order-items-container').innerHTML = '';
+      addOrderItemRow();
+      document.getElementById('btn-modal-delete-order').classList.add('hidden');
+      document.getElementById('btn-modal-open-wa').classList.add('hidden');
+      openModal('modal-order');
+    }
+
+    function openEditOrderModal(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      document.getElementById('modal-order-title').textContent = `تفاصيل وتعديل الأوردر ${order.id}`;
+      document.getElementById('modal-order-subtitle').textContent = order.source === 'shopify'
+        ? `مرتبط بطلب Shopify (${order.shopifyId || order.id}) — أي تعديل هنا يُجهَّز للمزامنة.`
+        : 'طلب مسجل يدوياً من رسائل الصفحة.';
+      document.getElementById('order-field-id').value = order.id;
+      document.getElementById('order-field-source').value = order.source;
+      document.getElementById('order-field-status').value = order.status;
+      document.getElementById('order-field-shopify-id').value = order.shopifyId || '';
+      document.getElementById('order-field-name').value = order.customerName;
+      document.getElementById('order-field-phone').value = order.phone;
+      document.getElementById('order-field-address').value = order.address;
+      document.getElementById('order-field-shipping-company').value = order.shippingCompany || '';
+      document.getElementById('order-field-waybill').value = order.waybill || '';
+      document.getElementById('order-field-notes').value = order.notes || '';
+      populateGovSelect(order.governorateId);
+      populateCenterSelect(order.governorateId, order.centerId, false);
+      document.getElementById('order-field-shipping-cost').value = order.shippingCost;
+      document.getElementById('order-items-container').innerHTML = '';
+      (order.items || []).forEach(it => addOrderItemRow(it));
+      updateOrderModalTotals();
+      document.getElementById('btn-modal-delete-order').classList.remove('hidden');
+      document.getElementById('btn-modal-open-wa').classList.remove('hidden');
+      openModal('modal-order');
+    }
+
+    // ================= WHATSAPP MODAL LOGIC =================
+    function openWhatsAppModal(orderId, preselectTemplateId = null) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      activeWaOrderId = orderId;
+      document.getElementById('wa-customer-info').textContent = `${order.customerName} · ${order.phone} · ${order.id}`;
+      const sel = document.getElementById('wa-template-select');
+      sel.innerHTML = state.templates.map(t =>
+        `<option value="${t.id}" ${t.id === preselectTemplateId ? 'selected' : ''}>${escapeHtml(t.name)}</option>`
+      ).join('');
+      applySelectedWaTemplate();
+      openModal('modal-whatsapp');
+    }
+
+    function applySelectedWaTemplate() {
+      const order = state.orders.find(o => o.id === activeWaOrderId);
+      const tplId = document.getElementById('wa-template-select').value;
+      const tpl = state.templates.find(t => t.id === tplId) || state.templates[0];
+      const msg = tpl ? fillTemplate(tpl.body, order) : '';
+      document.getElementById('wa-message-preview').value = msg;
+      updateWaLink();
+    }
+
+    function updateWaLink() {
+      const order = state.orders.find(o => o.id === activeWaOrderId);
+      if (!order) return;
+      const phone = formatPhoneForWA(order.phone);
+      const text = encodeURIComponent(document.getElementById('wa-message-preview').value);
+      document.getElementById('btn-wa-send-link').href = `https://wa.me/${phone}?text=${text}`;
+    }
+
+    // ================= TAB SWITCHING =================
+    function switchTab(tabName) {
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        if (btn.dataset.tab === tabName) {
+          btn.classList.add('tab-active');
+          btn.classList.remove('tab-inactive');
+        } else {
+          btn.classList.remove('tab-active');
+          btn.classList.add('tab-inactive');
+        }
+      });
+      document.querySelectorAll('.tab-panel').forEach(panel => {
+        panel.classList.toggle('hidden', panel.id !== `tab-${tabName}`);
+      });
+      refreshIcons();
+    }
+
+    // ================= EVENT LISTENERS =================
+    document.querySelectorAll('.nav-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    document.querySelectorAll('[data-close-modal]').forEach(btn => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+    });
+
+    document.getElementById('btn-confirm-cancel').addEventListener('click', () => {
+      pendingConfirmAction = null;
+      closeModal('modal-confirm');
+    });
+    document.getElementById('btn-confirm-ok').addEventListener('click', () => {
+      if (pendingConfirmAction) pendingConfirmAction();
+      pendingConfirmAction = null;
+      closeModal('modal-confirm');
+    });
+
+    document.getElementById('btn-shopify-info').addEventListener('click', () => switchTab('sync'));
+    document.getElementById('btn-new-manual-order').addEventListener('click', openNewOrderModal);
+
+    // Simulate Incoming Shopify Order
+    document.getElementById('btn-simulate-order').addEventListener('click', () => {
+      const nextNum = 1042 + Math.floor(Math.random() * 90);
+      const gov = state.governorates[Math.floor(Math.random() * state.governorates.length)];
+      const center = gov.centers[Math.floor(Math.random() * gov.centers.length)];
+      const prod = state.products[Math.floor(Math.random() * state.products.length)];
+      const names = ['محمد طارق', 'نورهان خالد', 'عمر شريف', 'ياسمين مصطفى', 'خالد سعيد'];
+      const name = names[Math.floor(Math.random() * names.length)];
+      const newOrder = {
+        id: `THW-${nextNum}`,
+        shopifyId: `#${nextNum}`,
+        source: 'shopify',
+        status: 'new',
+        customerName: name,
+        phone: `010${Math.floor(10000000 + Math.random() * 89999999)}`,
+        governorateId: gov.id,
+        centerId: center ? center.id : '',
+        address: `شارع رئيسي، ${center ? center.name : gov.name}`,
+        items: [{ productId: prod.id, name: `${prod.name} (${prod.variant || ''})`, qty: 1, price: prod.price }],
+        shippingCost: center ? center.price : 60,
+        shippingCompany: '',
+        waybill: '',
+        notes: 'طلب جديد وارد من Shopify',
+        createdAt: nowFormatted()
+      };
+      if (sb && currentSession) {
+        sb.from('orders').insert({
+          order_code: newOrder.id,
+          shopify_order_name: newOrder.shopifyId,
+          source: newOrder.source,
+          status: newOrder.status,
+          customer_name: newOrder.customerName,
+          phone: newOrder.phone,
+          governorate_id: newOrder.governorateId || null,
+          center_id: newOrder.centerId || null,
+          address: newOrder.address,
+          shipping_company: newOrder.shippingCompany,
+          waybill: newOrder.waybill,
+          shipping_cost: newOrder.shippingCost,
+          notes: newOrder.notes
+        }).select().single().then(async ({ data, error }) => {
+          if (error) { showToast('تعذر حفظ الطلب في Supabase: ' + error.message, 'error'); return; }
+          await sb.from('order_items').insert({
+            order_id: data.id,
+            product_id: prod.id || null,
+            product_name: `${prod.name} (${prod.variant || ''})`,
+            qty: 1,
+            unit_price: prod.price
+          });
+          addSyncLog('webhook', `محاكاة: استقبال طلب جديد ${newOrder.shopifyId} من Shopify للعميل ${name}`);
+          await loadLiveFromSupabase();
+          showToast(`وصل طلب جديد من Shopify: ${newOrder.shopifyId}`, 'info');
+        });
+        return;
+      }
+      state.orders.unshift(newOrder);
+      addSyncLog('webhook', `محاكاة: استقبال طلب جديد ${newOrder.shopifyId} من Shopify للعميل ${name}`);
+      saveState();
+      renderAll();
+      showToast(`وصل طلب جديد من Shopify: ${newOrder.shopifyId}`, 'info');
+    });
+
+    // Filters
+    document.getElementById('filter-search').addEventListener('input', renderOrders);
+    document.getElementById('filter-status').addEventListener('change', renderOrders);
+    document.getElementById('filter-source').addEventListener('change', renderOrders);
+
+    // Order Table Delegation
+    document.getElementById('orders-tbody').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const { action, id } = btn.dataset;
+      if (action === 'edit-order') openEditOrderModal(id);
+      if (action === 'whatsapp') openWhatsAppModal(id);
+    });
+
+    // Order Form dynamic selects
+    document.getElementById('order-field-gov').addEventListener('change', (e) => {
+      populateCenterSelect(e.target.value, null, true);
+    });
+    document.getElementById('order-field-center').addEventListener('change', (e) => {
+      const govId = document.getElementById('order-field-gov').value;
+      const c = getCenterObj(govId, e.target.value);
+      if (c) {
+        document.getElementById('order-field-shipping-cost').value = c.price;
+        updateOrderModalTotals();
+      }
+    });
+    document.getElementById('order-field-shipping-cost').addEventListener('input', updateOrderModalTotals);
+    document.getElementById('btn-add-order-item').addEventListener('click', () => addOrderItemRow());
+
+    // Save Order
+    document.getElementById('form-order').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const existingId = document.getElementById('order-field-id').value;
+      const items = [];
+      document.querySelectorAll('#order-items-container .order-item-row').forEach(r => {
+        const sel = r.querySelector('.item-prod');
+        const opt = sel.selectedOptions[0];
+        items.push({
+          productId: sel.value,
+          name: opt ? opt.dataset.name : 'منتج',
+          qty: Number(r.querySelector('.item-qty').value) || 1,
+          price: Number(r.querySelector('.item-price').value) || 0
+        });
+      });
+
+      const payload = {
+        source: document.getElementById('order-field-source').value,
+        status: document.getElementById('order-field-status').value,
+        shopifyId: document.getElementById('order-field-shopify-id').value.trim(),
+        customerName: document.getElementById('order-field-name').value.trim(),
+        phone: document.getElementById('order-field-phone').value.trim(),
+        governorateId: document.getElementById('order-field-gov').value,
+        centerId: document.getElementById('order-field-center').value,
+        address: document.getElementById('order-field-address').value.trim(),
+        shippingCompany: document.getElementById('order-field-shipping-company').value.trim(),
+        waybill: document.getElementById('order-field-waybill').value.trim(),
+        shippingCost: Number(document.getElementById('order-field-shipping-cost').value) || 0,
+        notes: document.getElementById('order-field-notes').value.trim(),
+        items
+      };
+
+      if (sb && currentSession) {
+        const dbPayload = {
+          shopify_order_name: payload.shopifyId || '',
+          source: payload.source,
+          status: payload.status,
+          customer_name: payload.customerName,
+          phone: payload.phone,
+          governorate_id: payload.governorateId || null,
+          center_id: payload.centerId || null,
+          address: payload.address,
+          shipping_company: payload.shippingCompany || '',
+          waybill: payload.waybill || '',
+          shipping_cost: payload.shippingCost || 0,
+          notes: payload.notes || ''
+        };
+        try {
+          if (existingId) {
+            const existingOrder = state.orders.find(o => o.id === existingId);
+            if (!existingOrder?.dbId) throw new Error('Order DB ID missing');
+            const { error: uErr } = await sb.from('orders').update(dbPayload).eq('id', existingOrder.dbId);
+            if (uErr) throw uErr;
+            await sb.from('order_items').delete().eq('order_id', existingOrder.dbId);
+            if (items.length) {
+              const { error: iErr } = await sb.from('order_items').insert(items.map(it => ({
+                order_id: existingOrder.dbId,
+                product_id: it.productId || null,
+                product_name: it.name,
+                qty: it.qty,
+                unit_price: it.price
+              })));
+              if (iErr) throw iErr;
+            }
+            addSyncLog(payload.source === 'shopify' ? 'api' : 'manual', `تحديث بيانات الأوردر ${existingId}`);
+            showToast('تم حفظ التعديلات في قاعدة البيانات');
+          } else {
+            const newId = `THW-${Math.floor(1100 + Math.random() * 8900)}`;
+            const { data: inserted, error: insErr } = await sb.from('orders').insert({ order_code: newId, ...dbPayload }).select().single();
+            if (insErr) throw insErr;
+            if (items.length) {
+              const { error: iErr } = await sb.from('order_items').insert(items.map(it => ({
+                order_id: inserted.id,
+                product_id: it.productId || null,
+                product_name: it.name,
+                qty: it.qty,
+                unit_price: it.price
+              })));
+              if (iErr) throw iErr;
+            }
+            addSyncLog('manual', `تسجيل أوردر يدوي جديد ${newId}`);
+            showToast(`تم تسجيل الأوردر ${newId} بنجاح`);
+          }
+          closeModal('modal-order');
+          await loadLiveFromSupabase();
+        } catch (err) {
+          showToast('حدث خطأ أثناء الحفظ: ' + (err.message || err), 'error');
+        }
+        return;
+      }
+
+      if (existingId) {
+        const idx = state.orders.findIndex(o => o.id === existingId);
+        if (idx !== -1) {
+          state.orders[idx] = { ...state.orders[idx], ...payload };
+          if (payload.source === 'shopify') {
+            addSyncLog('api', `محاكاة: مزامنة تعديل الأوردر ${payload.shopifyId || existingId} مع Shopify Admin API`);
+          } else {
+            addSyncLog('manual', `تحديث بيانات الأوردر اليدوي ${existingId}`);
+          }
+          showToast('تم حفظ التعديلات وتجهيز المزامنة مع Shopify');
+        }
+      } else {
+        const newId = `THW-${Math.floor(1100 + Math.random() * 8900)}`;
+        state.orders.unshift({ id: newId, ...payload, createdAt: nowFormatted() });
+        addSyncLog('manual', `تسجيل أوردر يدوي جديد ${newId} من رسائل الصفحة`);
+        showToast(`تم تسجيل الأوردر ${newId} بنجاح`);
+      }
+
+      saveState();
+      closeModal('modal-order');
+      renderAll();
+    });
+
+    document.getElementById('btn-modal-delete-order').addEventListener('click', () => {
+      const id = document.getElementById('order-field-id').value;
+      if (!id) return;
+      askConfirm(`هل أنت متأكد من حذف الأوردر ${id}؟`, async () => {
+        if (sb && currentSession) {
+          const ord = state.orders.find(o => o.id === id);
+          if (ord?.dbId) {
+            const { error } = await sb.from('orders').delete().eq('id', ord.dbId);
+            if (error) { showToast('تعذر الحذف: ' + error.message, 'error'); return; }
+          }
+          addSyncLog('manual', `حذف الأوردر ${id}`);
+          closeModal('modal-order');
+          await loadLiveFromSupabase();
+          showToast('تم حذف الأوردر');
+          return;
+        }
+        state.orders = state.orders.filter(o => o.id !== id);
+        addSyncLog('manual', `حذف الأوردر ${id}`);
+        saveState();
+        closeModal('modal-order');
+        renderAll();
+        showToast('تم حذف الأوردر');
+      });
+    });
+
+    document.getElementById('btn-modal-open-wa').addEventListener('click', () => {
+      const id = document.getElementById('order-field-id').value;
+      if (id) openWhatsAppModal(id);
+    });
+
+    // WhatsApp Modal Events
+    document.getElementById('wa-template-select').addEventListener('change', applySelectedWaTemplate);
+    document.getElementById('wa-message-preview').addEventListener('input', updateWaLink);
+    document.getElementById('btn-wa-copy').addEventListener('click', () => {
+      const txt = document.getElementById('wa-message-preview').value;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast('تم نسخ رسالة واتساب')).catch(() => fallbackCopy(txt));
+      } else {
+        fallbackCopy(txt);
+      }
+    });
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('تم نسخ رسالة واتساب');
+    }
+
+    // Products Events
+    document.getElementById('btn-add-product').addEventListener('click', () => {
+      document.getElementById('modal-product-title').textContent = 'إضافة منتج جديد';
+      document.getElementById('prod-id').value = '';
+      document.getElementById('prod-name').value = '';
+      document.getElementById('prod-sku').value = '';
+      document.getElementById('prod-variant').value = '';
+      document.getElementById('prod-price').value = '';
+      document.getElementById('prod-stock').value = '50';
+      document.getElementById('prod-cost').value = '';
+      document.getElementById('prod-cost-field-wrap').classList.toggle('hidden', !isAdmin);
+      openModal('modal-product');
+    });
+
+    document.getElementById('products-grid').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const { action, id } = btn.dataset;
+      if (action === 'edit-product') {
+        const p = state.products.find(x => x.id === id);
+        if (!p) return;
+        document.getElementById('modal-product-title').textContent = 'تعديل المنتج';
+        document.getElementById('prod-id').value = p.id;
+        document.getElementById('prod-name').value = p.name;
+        document.getElementById('prod-sku').value = p.sku;
+        document.getElementById('prod-variant').value = p.variant || '';
+        document.getElementById('prod-price').value = p.price;
+        document.getElementById('prod-stock').value = p.stock ?? 0;
+        document.getElementById('prod-cost').value = p.cost ?? '';
+        document.getElementById('prod-cost-field-wrap').classList.toggle('hidden', !isAdmin);
+        openModal('modal-product');
+      }
+      if (action === 'delete-product') {
+        askConfirm('هل أنت متأكد من حذف هذا المنتج؟', async () => {
+          if (sb && currentSession) {
+            const { error } = await sb.from('products').delete().eq('id', id);
+            if (error) { showToast('تعذر حذف المنتج: ' + error.message, 'error'); return; }
+            await loadLiveFromSupabase();
+            showToast('تم حذف المنتج');
+            return;
+          }
+          state.products = state.products.filter(x => x.id !== id);
+          saveState();
+          renderProducts();
+          showToast('تم حذف المنتج');
+        });
+      }
+    });
+
+    document.getElementById('form-product').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('prod-id').value;
+      const payload = {
+        name: document.getElementById('prod-name').value.trim(),
+        sku: document.getElementById('prod-sku').value.trim(),
+        variant: document.getElementById('prod-variant').value.trim(),
+        price: Number(document.getElementById('prod-price').value) || 0,
+        stock: Number(document.getElementById('prod-stock').value) || 0
+      };
+      const rawCost = document.getElementById('prod-cost').value.trim();
+      const costVal = rawCost === '' ? null : Number(rawCost);
+
+      if (sb && currentSession) {
+        try {
+          let prodId = id;
+          if (id) {
+            const { error } = await sb.from('products').update(payload).eq('id', id);
+            if (error) throw error;
+            showToast('تم تحديث المنتج');
+          } else {
+            const { data, error } = await sb.from('products').insert(payload).select().single();
+            if (error) throw error;
+            prodId = data.id;
+            showToast('تم إضافة المنتج بنجاح');
+          }
+          if (isAdmin && prodId) {
+            await sb.from('product_costs').upsert({ product_id: prodId, cost: costVal });
+          }
+          closeModal('modal-product');
+          await loadLiveFromSupabase();
+        } catch (err) {
+          showToast('تعذر حفظ المنتج: ' + (err.message || err), 'error');
+        }
+        return;
+      }
+
+      if (isAdmin) payload.cost = costVal;
+      if (id) {
+        const idx = state.products.findIndex(x => x.id === id);
+        if (idx !== -1) state.products[idx] = { ...state.products[idx], ...payload };
+        showToast('تم تحديث المنتج');
+      } else {
+        state.products.push({ id: `p-${Date.now()}`, ...payload });
+        showToast('تم إضافة المنتج بنجاح');
+      }
+      saveState();
+      closeModal('modal-product');
+      renderProducts();
+    });
+
+    // Locations Events
+    document.getElementById('btn-add-governorate').addEventListener('click', () => {
+      document.getElementById('new-gov-name').value = '';
+      document.getElementById('new-gov-price').value = '65';
+      document.getElementById('new-gov-center').value = '';
+      openModal('modal-gov');
+    });
+
+    document.getElementById('form-gov').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('new-gov-name').value.trim();
+      const price = Number(document.getElementById('new-gov-price').value) || 0;
+      const firstCenter = document.getElementById('new-gov-center').value.trim() || `مركز ${name}`;
+      if (sb && currentSession) {
+        const { data: gData, error: gErr } = await sb.from('governorates').insert({ name }).select().single();
+        if (gErr) { showToast('تعذر إضافة المحافظة: ' + gErr.message, 'error'); return; }
+        await sb.from('centers').insert({ governorate_id: gData.id, name: firstCenter, price });
+        selectedGovId = gData.id;
+        closeModal('modal-gov');
+        await loadLiveFromSupabase();
+        selectedGovId = gData.id;
+        renderLocations();
+        showToast(`تم إضافة محافظة ${name}`);
+        return;
+      }
+      const newGov = {
+        id: `g-${Date.now()}`,
+        name,
+        centers: [{ id: `c-${Date.now()}`, name: firstCenter, price }]
+      };
+      state.governorates.push(newGov);
+      selectedGovId = newGov.id;
+      saveState();
+      closeModal('modal-gov');
+      renderLocations();
+      showToast(`تم إضافة محافظة ${name}`);
+    });
+
+    document.getElementById('gov-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="select-gov"]');
+      if (!btn) return;
+      selectedGovId = btn.dataset.id;
+      renderLocations();
+    });
+
+    document.getElementById('btn-delete-gov').addEventListener('click', () => {
+      const gov = state.governorates.find(g => g.id === selectedGovId);
+      if (!gov) return;
+      askConfirm(`هل أنت متأكد من حذف محافظة ${gov.name} بكل مراكزها؟`, async () => {
+        if (sb && currentSession) {
+          const { error } = await sb.from('governorates').delete().eq('id', selectedGovId);
+          if (error) { showToast('تعذر حذف المحافظة: ' + error.message, 'error'); return; }
+          await loadLiveFromSupabase();
+          showToast('تم حذف المحافظة');
+          return;
+        }
+        state.governorates = state.governorates.filter(g => g.id !== selectedGovId);
+        selectedGovId = state.governorates[0]?.id || null;
+        saveState();
+        renderLocations();
+        showToast('تم حذف المحافظة');
+      });
+    });
+
+    document.getElementById('form-add-center').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const gov = state.governorates.find(g => g.id === selectedGovId);
+      if (!gov) return;
+      const name = document.getElementById('input-center-name').value.trim();
+      const price = Number(document.getElementById('input-center-price').value) || 0;
+      if (sb && currentSession) {
+        const { error } = await sb.from('centers').insert({ governorate_id: gov.id, name, price });
+        if (error) { showToast('تعذر إضافة المركز: ' + error.message, 'error'); return; }
+        document.getElementById('input-center-name').value = '';
+        document.getElementById('input-center-price').value = '';
+        const keepGov = selectedGovId;
+        await loadLiveFromSupabase();
+        selectedGovId = keepGov;
+        renderLocations();
+        showToast(`تم إضافة مركز ${name}`);
+        return;
+      }
+      gov.centers.push({ id: `c-${Date.now()}`, name, price });
+      document.getElementById('input-center-name').value = '';
+      document.getElementById('input-center-price').value = '';
+      saveState();
+      renderLocations();
+      showToast(`تم إضافة مركز ${name}`);
+    });
+
+    document.getElementById('centers-tbody').addEventListener('change', async (e) => {
+      const input = e.target.closest('input[data-action="update-center-price"]');
+      if (!input) return;
+      const c = getCenterObj(input.dataset.gov, input.dataset.center);
+      if (c) {
+        const newPrice = Number(input.value) || 0;
+        if (sb && currentSession) {
+          const { error } = await sb.from('centers').update({ price: newPrice }).eq('id', c.id);
+          if (error) { showToast('تعذر تحديث السعر: ' + error.message, 'error'); return; }
+        }
+        c.price = newPrice;
+        saveState();
+        showToast(`تم تحديث سعر الشحن لمركز ${c.name}`);
+      }
+    });
+
+    document.getElementById('centers-tbody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-action="delete-center"]');
+      if (!btn) return;
+      const gov = state.governorates.find(g => g.id === btn.dataset.gov);
+      if (!gov) return;
+      if (sb && currentSession) {
+        const { error } = await sb.from('centers').delete().eq('id', btn.dataset.center);
+        if (error) { showToast('تعذر حذف المركز: ' + error.message, 'error'); return; }
+        const keepGov = selectedGovId;
+        await loadLiveFromSupabase();
+        selectedGovId = keepGov;
+        renderLocations();
+        showToast('تم حذف المركز');
+        return;
+      }
+      gov.centers = gov.centers.filter(c => c.id !== btn.dataset.center);
+      saveState();
+      renderLocations();
+      showToast('تم حذف المركز');
+    });
+
+    // Templates Events
+    document.getElementById('btn-add-template').addEventListener('click', () => {
+      document.getElementById('modal-template-title').textContent = 'إنشاء قالب واتساب جديد';
+      document.getElementById('tpl-id').value = '';
+      document.getElementById('tpl-name').value = '';
+      document.getElementById('tpl-body').value = '';
+      openModal('modal-template');
+    });
+
+    document.getElementById('templates-grid').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const { action, id } = btn.dataset;
+      if (action === 'edit-template') {
+        const t = state.templates.find(x => x.id === id);
+        if (!t) return;
+        document.getElementById('modal-template-title').textContent = 'تعديل قالب واتساب';
+        document.getElementById('tpl-id').value = t.id;
+        document.getElementById('tpl-name').value = t.name;
+        document.getElementById('tpl-body').value = t.body;
+        openModal('modal-template');
+      }
+      if (action === 'delete-template') {
+        if (state.templates.length <= 1) {
+          showToast('يجب الإبقاء على قالب واحد على الأقل', 'error');
+          return;
+        }
+        askConfirm('هل أنت متأكد من حذف هذا القالب؟', async () => {
+          if (sb && currentSession) {
+            const { error } = await sb.from('whatsapp_templates').delete().eq('id', id);
+            if (error) { showToast('تعذر حذف القالب: ' + error.message, 'error'); return; }
+            await loadLiveFromSupabase();
+            showToast('تم حذف القالب');
+            return;
+          }
+          state.templates = state.templates.filter(x => x.id !== id);
+          saveState();
+          renderTemplates();
+          showToast('تم حذف القالب');
+        });
+      }
+      if (action === 'preview-template') {
+        if (state.orders[0]) openWhatsAppModal(state.orders[0].id, id);
+      }
+    });
+
+    document.getElementById('form-template').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('tpl-id').value;
+      const name = document.getElementById('tpl-name').value.trim();
+      const body = document.getElementById('tpl-body').value;
+      if (sb && currentSession) {
+        try {
+          if (id) {
+            const { error } = await sb.from('whatsapp_templates').update({ name, body }).eq('id', id);
+            if (error) throw error;
+            showToast('تم تحديث القالب');
+          } else {
+            const { error } = await sb.from('whatsapp_templates').insert({ name, body });
+            if (error) throw error;
+            showToast('تم إضافة القالب الجديد');
+          }
+          closeModal('modal-template');
+          await loadLiveFromSupabase();
+        } catch (err) {
+          showToast('تعذر حفظ القالب: ' + (err.message || err), 'error');
+        }
+        return;
+      }
+      if (id) {
+        const idx = state.templates.findIndex(x => x.id === id);
+        if (idx !== -1) state.templates[idx] = { ...state.templates[idx], name, body };
+        showToast('تم تحديث القالب');
+      } else {
+        state.templates.push({ id: `t-${Date.now()}`, name, body });
+        showToast('تم إضافة القالب الجديد');
+      }
+      saveState();
+      closeModal('modal-template');
+      renderTemplates();
+    });
+
+    // Settings & Logs
+    document.getElementById('btn-save-settings').addEventListener('click', () => {
+      state.settings.storeDomain = document.getElementById('setting-store-domain').value.trim();
+      state.settings.webhookUrl = document.getElementById('setting-webhook-url').value.trim();
+      saveState();
+      showToast('تم حفظ إعدادات الربط');
+    });
+
+    document.getElementById('btn-clear-log').addEventListener('click', async () => {
+      if (sb && currentSession) {
+        await sb.from('sync_logs').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+      }
+      state.syncLogs = [];
+      saveState();
+      renderSyncLogs();
+    });
+
+    // Export / Import JSON
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tahweega_operations_backup.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('تم تصدير نسخة احتياطية JSON');
+    });
+
+    document.getElementById('input-import-json').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (parsed && Array.isArray(parsed.orders) && Array.isArray(parsed.products)) {
+            state = parsed;
+            saveState();
+            renderAll();
+            showToast('تم استيراد البيانات بنجاح');
+          } else {
+            showToast('ملف JSON غير متوافق مع هيكل النظام', 'error');
+          }
+        } catch (err) {
+          showToast('تعذر قراءة ملف JSON', 'error');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    });
+
+
+
+    // ================= EXCEL IMPORT / EXPORT =================
+    let pendingExcelOrders = [];
+
+    function pickField(row, keys) {
+      const normalized = {};
+      Object.keys(row).forEach(k => {
+        normalized[String(k).trim().toLowerCase()] = row[k];
+      });
+      for (const k of keys) {
+        const val = normalized[k.trim().toLowerCase()];
+        if (val !== undefined && val !== null && String(val).trim() !== '') return String(val).trim();
+      }
+      return '';
+    }
+
+    function matchGovByName(name) {
+      if (!name) return null;
+      const n = name.trim();
+      return state.governorates.find(g => g.name === n || g.name.includes(n) || n.includes(g.name)) || null;
+    }
+
+    function matchCenterByName(gov, name) {
+      if (!gov || !name) return null;
+      const n = name.trim();
+      return gov.centers.find(c => c.name === n || c.name.includes(n) || n.includes(c.name)) || null;
+    }
+
+    function matchProductByName(name) {
+      if (!name) return null;
+      const n = name.trim().toLowerCase();
+      return state.products.find(p =>
+        p.name.toLowerCase() === n ||
+        p.sku.toLowerCase() === n ||
+        p.name.toLowerCase().includes(n) ||
+        n.includes(p.name.toLowerCase())
+      ) || null;
+    }
+
+    function mapStatusArabic(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (['تم التأكيد', 'مؤكد', 'confirmed'].includes(s)) return 'confirmed';
+      if (['جاري التجهيز', 'تجهيز', 'preparing'].includes(s)) return 'preparing';
+      if (['تم الشحن', 'مشحون', 'shipped'].includes(s)) return 'shipped';
+      if (['تم التسليم', 'مسلم', 'delivered'].includes(s)) return 'delivered';
+      if (['ملغي', 'الغاء', 'cancelled', 'canceled'].includes(s)) return 'cancelled';
+      return 'new';
+    }
+
+    document.getElementById('btn-download-excel-template').addEventListener('click', () => {
+      if (!window.XLSX) { showToast('مكتبة الإكسيل لم تتحمل بعد، جرب مرة أخرى', 'error'); return; }
+      const sampleRows = [
+        {
+          'رقم الأوردر': 'XLS-1001',
+          'اسم العميل': 'أحمد علي',
+          'رقم الهاتف': '01012345678',
+          'المحافظة': 'القاهرة',
+          'المركز': 'مدينة نصر',
+          'العنوان': 'شارع مكرم عبيد عمارة 10',
+          'اسم المنتج': 'كلاسيك وسط محوج',
+          'الكمية': 2,
+          'سعر الوحدة': 220,
+          'سعر الشحن': 55,
+          'شركة الشحن': 'بوسطة',
+          'رقم البوليصة': '',
+          'الحالة': 'جديد',
+          'المصدر': 'رسائل الصفحة',
+          'ملاحظات': 'مثال استرشادي'
+        }
+      ];
+      const ws = XLSX.utils.json_to_sheet(sampleRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Orders');
+      XLSX.writeFile(wb, 'tahweega_orders_template.xlsx');
+      showToast('تم تحميل نموذج شيت المبيعات (.xlsx)');
+    });
+
+    document.getElementById('btn-export-excel').addEventListener('click', () => {
+      if (!window.XLSX) { showToast('مكتبة الإكسيل لم تتحمل بعد، جرب مرة أخرى', 'error'); return; }
+      const rows = [];
+      state.orders.forEach(o => {
+        const govName = getGovName(o.governorateId);
+        const centerName = getCenterObj(o.governorateId, o.centerId)?.name || '';
+        const itemsText = (o.items || []).map(i => `${i.name} × ${i.qty}`).join(' | ');
+        rows.push({
+          'رقم الأوردر': o.id,
+          'رقم Shopify': o.shopifyId || '',
+          'المصدر': o.source === 'shopify' ? 'Shopify' : 'رسائل الصفحة',
+          'الحالة': (STATUS_META[o.status] || STATUS_META.new).label,
+          'اسم العميل': o.customerName,
+          'رقم الهاتف': o.phone,
+          'المحافظة': govName,
+          'المركز': centerName,
+          'العنوان': o.address,
+          'المنتجات': itemsText,
+          'إجمالي المنتجات': calcOrderSubtotal(o),
+          'سعر الشحن': Number(o.shippingCost || 0),
+          'الإجمالي النهائي': calcOrderTotal(o),
+          'شركة الشحن': o.shippingCompany || '',
+          'رقم البوليصة': o.waybill || '',
+          'ملاحظات': o.notes || '',
+          'التاريخ': o.createdAt || ''
+        });
+      });
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Tahweega Orders');
+      XLSX.writeFile(wb, 'tahweega_orders_export.xlsx');
+      showToast(`تم تصدير ${rows.length} طلب إلى ملف Excel`);
+    });
+
+    document.getElementById('input-import-excel').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (!window.XLSX) { showToast('مكتبة الإكسيل غير متاحة الآن', 'error'); return; }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const data = new Uint8Array(ev.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+          if (!rows.length) {
+            showToast('الشيت فارغ أو لا يحتوي على صفوف بيانات', 'error');
+            return;
+          }
+
+          pendingExcelOrders = rows.map((row, idx) => {
+            const customerName = pickField(row, ['اسم العميل', 'العميل', 'customer', 'name', 'الاسم']) || `عميل إكسيل ${idx + 1}`;
+            const phone = pickField(row, ['رقم الهاتف', 'الهاتف', 'التليفون', 'الموبايل', 'phone', 'mobile']);
+            const govRaw = pickField(row, ['المحافظة', 'محافظة', 'governorate', 'province']);
+            const centerRaw = pickField(row, ['المركز', 'المنطقة', 'المدينة', 'center', 'city', 'area']);
+            const address = pickField(row, ['العنوان', 'عنوان', 'address']) || `${centerRaw} ${govRaw}`.trim();
+            const prodRaw = pickField(row, ['اسم المنتج', 'المنتج', 'الصنف', 'product', 'item', 'المنتجات']);
+            const qty = Math.max(1, Number(pickField(row, ['الكمية', 'كمية', 'qty', 'quantity'])) || 1);
+            const unitPriceRaw = pickField(row, ['سعر الوحدة', 'السعر', 'price', 'unit price', 'سعر 250 جرام من الصنف']);
+            const shippingRaw = pickField(row, ['سعر الشحن', 'الشحن', 'shipping', 'تكلفة الشحن']);
+            const shippingCompany = pickField(row, ['شركة الشحن', 'الشركة', 'courier', 'shipping company']);
+            const waybill = pickField(row, ['رقم البوليصة', 'البوليصة', 'waybill', 'tracking', 'tracking number']);
+            const statusRaw = pickField(row, ['الحالة', 'حالة', 'status']);
+            const sourceRaw = pickField(row, ['المصدر', 'source']);
+            const notes = pickField(row, ['ملاحظات', 'ملاحظة', 'notes', 'note']);
+            const orderCode = pickField(row, ['رقم الأوردر', 'رقم الطلب', 'order id', 'order_code', 'id']) || `XLS-${Date.now().toString().slice(-4)}${idx + 1}`;
+
+            const matchedGov = matchGovByName(govRaw) || state.governorates[0];
+            const matchedCenter = matchCenterByName(matchedGov, centerRaw) || (matchedGov?.centers?.[0] || null);
+            const matchedProd = matchProductByName(prodRaw);
+
+            const unitPrice = unitPriceRaw !== '' ? Number(unitPriceRaw) : (matchedProd ? Number(matchedProd.price) : 0);
+            const shippingCost = shippingRaw !== '' ? Number(shippingRaw) : (matchedCenter ? Number(matchedCenter.price) : 0);
+            const source = sourceRaw.toLowerCase().includes('shopify') || sourceRaw.includes('شوبيفاي') ? 'shopify' : 'page';
+
+            return {
+              id: orderCode,
+              shopifyId: source === 'shopify' ? orderCode : '',
+              source,
+              status: mapStatusArabic(statusRaw),
+              customerName,
+              phone,
+              governorateId: matchedGov ? matchedGov.id : '',
+              centerId: matchedCenter ? matchedCenter.id : '',
+              address,
+              items: [{
+                productId: matchedProd ? matchedProd.id : '',
+                name: prodRaw || (matchedProd ? matchedProd.name : 'صنف من الإكسيل'),
+                qty,
+                price: Number.isFinite(unitPrice) ? unitPrice : 0
+              }],
+              shippingCost: Number.isFinite(shippingCost) ? shippingCost : 0,
+              shippingCompany,
+              waybill,
+              notes: notes || 'مستورد من شيت Excel',
+              createdAt: nowFormatted()
+            };
+          });
+
+          document.getElementById('excel-preview-subtitle').textContent = `تم قراءة ${pendingExcelOrders.length} طلب من الملف "${file.name}". راجعها قبل التأكيد.`;
+          const tbody = document.getElementById('excel-preview-tbody');
+          tbody.innerHTML = pendingExcelOrders.map(o => `
+            <tr class="hover:bg-espresso-800/40">
+              <td class="px-3 py-2 font-mono text-gold-400">${escapeHtml(o.id)}</td>
+              <td class="px-3 py-2 text-cream-100">${escapeHtml(o.customerName)}</td>
+              <td class="px-3 py-2 font-mono text-cream-300" dir="ltr">${escapeHtml(o.phone || '—')}</td>
+              <td class="px-3 py-2 text-cream-200">${escapeHtml(getGovName(o.governorateId))} / ${escapeHtml(getCenterObj(o.governorateId, o.centerId)?.name || '—')}</td>
+              <td class="px-3 py-2 text-cream-200">${escapeHtml(o.items[0].name)} × ${o.items[0].qty}</td>
+              <td class="px-3 py-2 text-cream-300">${o.shippingCost} ج.م</td>
+              <td class="px-3 py-2 font-bold text-gold-400">${calcOrderTotal(o).toLocaleString('en-US')} ج.م</td>
+            </tr>
+          `).join('');
+          openModal('modal-excel-preview');
+        } catch (err) {
+          showToast('تعذر قراءة ملف الإكسيل، تأكد من أنه ملف .xlsx أو .csv صالح', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+      e.target.value = '';
+    });
+
+    document.getElementById('btn-confirm-excel-import').addEventListener('click', async () => {
+      if (!pendingExcelOrders.length) return;
+      const count = pendingExcelOrders.length;
+      if (sb && currentSession) {
+        try {
+          for (const o of pendingExcelOrders) {
+            const { data: inserted, error } = await sb.from('orders').insert({
+              order_code: o.id,
+              shopify_order_name: o.shopifyId || '',
+              source: o.source,
+              status: o.status,
+              customer_name: o.customerName,
+              phone: o.phone,
+              governorate_id: o.governorateId || null,
+              center_id: o.centerId || null,
+              address: o.address,
+              shipping_company: o.shippingCompany || '',
+              waybill: o.waybill || '',
+              shipping_cost: o.shippingCost || 0,
+              notes: o.notes || ''
+            }).select().single();
+            if (error) continue;
+            if (o.items && o.items.length) {
+              await sb.from('order_items').insert(o.items.map(it => ({
+                order_id: inserted.id,
+                product_id: it.productId || null,
+                product_name: it.name,
+                qty: it.qty,
+                unit_price: it.price
+              })));
+            }
+          }
+          addSyncLog('manual', `استيراد ${count} طلب مبيعات من شيت Excel`);
+          pendingExcelOrders = [];
+          closeModal('modal-excel-preview');
+          await loadLiveFromSupabase();
+          showToast(`تم استيراد ${count} طلب بنجاح في قاعدة البيانات!`);
+        } catch (err) {
+          showToast('تعذر استيراد بعض الطلبات: ' + (err.message || err), 'error');
+        }
+        return;
+      }
+      state.orders = [...pendingExcelOrders, ...state.orders];
+      addSyncLog('manual', `استيراد ${count} طلب مبيعات من شيت Excel`);
+      pendingExcelOrders = [];
+      saveState();
+      closeModal('modal-excel-preview');
+      renderAll();
+      showToast(`تم استيراد ${count} طلب بنجاح!`);
+    });
+
+    // ================= SUPABASE LIVE CONFIG =================
+    // ضع القيمتين من Supabase Dashboard -> Project Settings -> API
+    const SUPABASE_URL = 'https://pszlwxjcaislolrzawpd.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBzemx3eGpjYWlzbG9scnphd3BkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgzNzczMDYsImV4cCI6MjExMzk1MzMwNn0.ZdEnlX1WGrr70NLYa13uaFVqk27szmttLy0puuy4cVs';
+    const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
+    const sb = isSupabaseConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+    let currentSession = null;
+
+    async function loadLiveFromSupabase() {
+      if (!sb) return;
+      const [prodsRes, govsRes, centersRes, tplsRes, ordersRes, itemsRes, logsRes] = await Promise.all([
+        sb.from('products').select('*').order('created_at', { ascending: true }),
+        sb.from('governorates').select('*').order('name', { ascending: true }),
+        sb.from('centers').select('*').order('name', { ascending: true }),
+        sb.from('whatsapp_templates').select('*').order('created_at', { ascending: true }),
+        sb.from('orders').select('*').order('created_at', { ascending: false }),
+        sb.from('order_items').select('*'),
+        sb.from('sync_logs').select('*').order('created_at', { ascending: false }).limit(50)
+      ]);
+      // Check role strictly via Supabase user_roles
+      isAdmin = false;
+      const costsMap = {};
+      if (currentSession?.user?.id) {
+        const roleRes = await sb.from('user_roles').select('role').eq('user_id', currentSession.user.id).maybeSingle();
+        if (!roleRes.error && roleRes.data?.role === 'admin') {
+          isAdmin = true;
+          const costsRes = await sb.from('product_costs').select('product_id, cost');
+          if (!costsRes.error && costsRes.data) {
+            costsRes.data.forEach(row => { costsMap[row.product_id] = row.cost !== null ? Number(row.cost) : null; });
+          }
+        }
+      }
+      document.getElementById('btn-toggle-admin-preview').classList.add('hidden');
+      const badge = document.getElementById('cost-visibility-badge');
+      badge.innerHTML = isAdmin
+        ? '<i data-lucide="unlock" class="w-3.5 h-3.5 text-gold-400"></i><span>وضع الأدمن: التكلفة والربح ظاهران لك فقط</span>'
+        : '<i data-lucide="lock" class="w-3.5 h-3.5 text-gold-500"></i><span>التكلفة مخفية (تظهر للأدمن فقط)</span>';
+
+      if (!prodsRes.error && prodsRes.data) {
+        state.products = prodsRes.data.map(p => ({
+          id: p.id,
+          sku: p.sku,
+          category: p.category || '',
+          name: p.name,
+          variant: p.variant || '250 جم',
+          price: Number(p.price),
+          cost: isAdmin ? (costsMap[p.id] ?? null) : null,
+          stock: Number(p.stock),
+          description: p.description || ''
+        }));
+      }
+      if (!govsRes.error && govsRes.data && !centersRes.error && centersRes.data) {
+        state.governorates = govsRes.data.map(g => ({
+          id: g.id,
+          name: g.name,
+          centers: centersRes.data.filter(c => c.governorate_id === g.id).map(c => ({ id: c.id, name: c.name, price: Number(c.price) }))
+        }));
+        selectedGovId = state.governorates[0]?.id || null;
+      }
+      if (!tplsRes.error && tplsRes.data) {
+        state.templates = tplsRes.data.map(t => ({ id: t.id, name: t.name, body: t.body }));
+      }
+      if (!ordersRes.error && ordersRes.data) {
+        const allItems = itemsRes.data || [];
+        state.orders = ordersRes.data.map(o => ({
+          id: o.order_code,
+          dbId: o.id,
+          shopifyId: o.shopify_order_name || '',
+          source: o.source,
+          status: o.status,
+          customerName: o.customer_name,
+          phone: o.phone,
+          governorateId: o.governorate_id,
+          centerId: o.center_id,
+          address: o.address,
+          shippingCompany: o.shipping_company || '',
+          waybill: o.waybill || '',
+          shippingCost: Number(o.shipping_cost || 0),
+          notes: o.notes || '',
+          createdAt: (o.created_at || '').slice(0, 16).replace('T', ' '),
+          items: allItems.filter(it => it.order_id === o.id).map(it => ({
+            productId: it.product_id,
+            name: it.product_name,
+            qty: Number(it.qty),
+            price: Number(it.unit_price)
+          }))
+        }));
+      }
+      if (!logsRes.error && logsRes.data) {
+        state.syncLogs = logsRes.data.map(l => ({
+          time: (l.created_at || '').slice(0, 16).replace('T', ' '),
+          type: l.type,
+          text: l.message
+        }));
+      }
+      renderAll();
+    }
+
+    function showAuthOverlay() {
+      const ov = document.getElementById('auth-overlay');
+      ov.classList.remove('hidden');
+      ov.classList.add('flex');
+      refreshIcons();
+    }
+
+    function hideAuthOverlay() {
+      const ov = document.getElementById('auth-overlay');
+      ov.classList.add('hidden');
+      ov.classList.remove('flex');
+    }
+
+    document.getElementById('form-login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!sb) return;
+      const email = document.getElementById('login-email').value.trim();
+      const password = document.getElementById('login-password').value;
+      const errBox = document.getElementById('login-error');
+      const btn = document.getElementById('btn-login-submit');
+      errBox.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'جاري التحقق...';
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      btn.disabled = false;
+      btn.textContent = 'تسجيل الدخول';
+      if (error) {
+        errBox.textContent = 'خطأ في تسجيل الدخول: ' + (error.message || 'تأكد من الإيميل وكلمة المرور');
+        errBox.classList.remove('hidden');
+        return;
+      }
+      currentSession = data.session;
+      hideAuthOverlay();
+      document.getElementById('btn-logout').classList.remove('hidden');
+      document.getElementById('user-email-badge').textContent = data.user.email.split('@')[0] + ' · خروج';
+      await loadLiveFromSupabase();
+      sb.channel('orders-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadLiveFromSupabase())
+        .subscribe();
+      showToast('تم تسجيل الدخول بنجاح');
+    });
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      if (sb) await sb.auth.signOut();
+      currentSession = null;
+      document.getElementById('btn-logout').classList.add('hidden');
+      showAuthOverlay();
+    });
+
+    async function bootApp() {
+      if (!isSupabaseConfigured) {
+        renderAll();
+        return;
+      }
+      const { data } = await sb.auth.getSession();
+      if (data?.session) {
+        currentSession = data.session;
+        document.getElementById('btn-logout').classList.remove('hidden');
+        document.getElementById('user-email-badge').textContent = data.session.user.email.split('@')[0] + ' · خروج';
+        await loadLiveFromSupabase();
+        sb.channel('orders-live')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadLiveFromSupabase())
+          .subscribe();
+      } else {
+        showAuthOverlay();
+      }
+    }
+
+
+    document.getElementById('btn-toggle-admin-preview').addEventListener('click', () => {
+      if (isSupabaseConfigured) return;
+      isAdmin = !isAdmin;
+      const btn = document.getElementById('btn-toggle-admin-preview');
+      const badge = document.getElementById('cost-visibility-badge');
+      if (isAdmin) {
+        btn.innerHTML = '<i data-lucide="eye-off" class="w-3.5 h-3.5"></i><span>إخفاء التكلفة</span>';
+        badge.innerHTML = '<i data-lucide="unlock" class="w-3.5 h-3.5 text-gold-400"></i><span>معاينة الأدمن: التكلفة ظاهرة لك فقط</span>';
+        showToast('تم إظهار التكلفة وهامش الربح (للمعاينة فقط)', 'info');
+      } else {
+        btn.innerHTML = '<i data-lucide="eye" class="w-3.5 h-3.5"></i><span>معاينة كأدمن</span>';
+        badge.innerHTML = '<i data-lucide="lock" class="w-3.5 h-3.5 text-gold-500"></i><span>التكلفة مخفية (تظهر للأدمن فقط)</span>';
+        showToast('تم إخفاء التكلفة كما يراها باقي الموظفين');
+      }
+      renderProducts();
+    });
+
+    // Init
+    bootApp();
+  </script>
+</body>
+</html>
